@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OTOBANANA 预览</title>
+<style>
+  :root {
+    --bg: #121218; --panel: #1c1c26; --card: #232330; --line: #33334a;
+    --text: #e8e8f0; --muted: #9a9ab0; --accent: #ff7ac3; --accent2: #7ac3ff;
+    --ok: #59d98a; --bad: #ff6b6b;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    padding-bottom: 110px;
+  }
+  header {
+    position: sticky; top: 0; z-index: 10;
+    background: rgba(18,18,24,.92); backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--line); padding: 12px 20px;
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  }
+  header h1 { font-size: 20px; background: linear-gradient(90deg,var(--accent),var(--accent2));
+    -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .tabs { display: flex; gap: 8px; }
+  .tab {
+    border: 1px solid var(--line); background: var(--panel); color: var(--muted);
+    padding: 6px 16px; border-radius: 999px; cursor: pointer; font-size: 14px;
+    transition: all .15s;
+  }
+  .tab:hover { color: var(--text); }
+  .tab.active { background: var(--accent); border-color: var(--accent); color: #1a0a12; font-weight: 600; }
+  .adult-switch { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+  .adult-switch input { accent-color: var(--accent); }
+  .status { margin-left: auto; font-size: 13px; color: var(--muted); }
+  main { max-width: 1200px; margin: 0 auto; padding: 20px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    overflow: hidden; display: flex; flex-direction: column; transition: transform .12s, border-color .12s;
+  }
+  .card:hover { transform: translateY(-2px); border-color: var(--accent); }
+  .card.playing { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent), 0 0 16px rgba(255,122,195,.25); }
+  .thumb { height: 150px; background: linear-gradient(135deg,#2a2a3a,#1a1a24); position: relative; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .thumb .placeholder { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+    font-size: 42px; color: #55556e; }
+  .thumb .duration { position: absolute; right: 8px; bottom: 8px; background: rgba(0,0,0,.7);
+    font-size: 12px; padding: 2px 8px; border-radius: 6px; color: #fff; }
+  .thumb .score { position: absolute; left: 8px; bottom: 8px; background: rgba(255,122,195,.9);
+    color: #1a0a12; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 6px; }
+  .body { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+  .title { font-size: 15px; font-weight: 600; line-height: 1.35; display: -webkit-box;
+    -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 40px; }
+  .author { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); cursor: pointer; }
+  .author:hover { color: var(--accent2); }
+  .author img { width: 22px; height: 22px; border-radius: 50%; background: var(--panel); }
+  .author .noavatar { width: 22px; height: 22px; border-radius: 50%; background: var(--panel);
+    display: flex; align-items: center; justify-content: center; font-size: 11px; }
+  .meta { display: flex; gap: 10px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+  .meta span { display: inline-flex; align-items: center; gap: 3px; }
+  .desc { font-size: 12px; color: var(--muted); line-height: 1.5; display: -webkit-box;
+    -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; }
+  .actions { display: flex; gap: 8px; margin-top: auto; }
+  button.action {
+    flex: 1; border: none; border-radius: 8px; padding: 8px 0; font-size: 13px; cursor: pointer;
+    transition: all .15s; font-weight: 600;
+  }
+  .btn-play { background: var(--accent2); color: #0a1620; }
+  .btn-play:hover { filter: brightness(1.1); }
+  .btn-dl { background: var(--panel); color: var(--text); border: 1px solid var(--line) !important; }
+  .btn-dl:hover { border-color: var(--accent2); color: var(--accent2); }
+  .btn-dl.done { background: var(--ok); color: #0a1a10; border-color: var(--ok) !important; }
+  .btn-dl.failed { background: var(--bad); color: #1a0a0a; border-color: var(--bad) !important; }
+  .btn-dl.running { opacity: .7; cursor: wait; }
+  .btn-dl.running::after { content: "..."; animation: dots 1.2s steps(4, end) infinite; }
+  @keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+  .more { display: block; margin: 24px auto 0; border: 1px solid var(--line); background: var(--panel);
+    color: var(--text); padding: 10px 32px; border-radius: 999px; cursor: pointer; font-size: 14px; }
+  .more:hover { border-color: var(--accent); }
+  .more:disabled { opacity: .5; cursor: not-allowed; }
+  .end-tip { text-align: center; color: var(--muted); font-size: 13px; padding: 26px 0; }
+  .end-tip.hidden { display: none; }
+  .empty { text-align: center; color: var(--muted); padding: 60px 0; }
+  /* ----- 作者页 ----- */
+  .user-header {
+    display: flex; align-items: center; gap: 12px; padding: 8px 0 16px;
+    border-bottom: 1px solid var(--line); margin-bottom: 16px;
+  }
+  .user-header img { width: 36px; height: 36px; border-radius: 50%; background: var(--panel); }
+  .user-header .name { font-size: 18px; font-weight: 700; }
+  .back-btn {
+    border: 1px solid var(--line); background: var(--panel); color: var(--text);
+    padding: 6px 14px; border-radius: 8px; cursor: pointer; font-size: 14px; transition: all .15s;
+  }
+  .back-btn:hover { border-color: var(--accent); color: var(--accent); }
+  #playerbar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+    background: rgba(28,28,38,.97); border-top: 1px solid var(--line);
+    padding: 10px 20px; display: flex; align-items: center; gap: 14px;
+  }
+  #playerbar .now { font-size: 13px; color: var(--muted); max-width: 260px; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
+  #playerbar audio { flex: 1; min-width: 0; }
+  .loader { text-align: center; padding: 30px; color: var(--muted); }
+  .bottom-loader { text-align: center; padding: 20px; color: var(--muted); font-size: 13px; display: none; }
+  .bottom-loader.show { display: block; }
+  .back-top {
+    position: fixed; right: 20px; bottom: 130px; z-index: 25;
+    width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--line);
+    background: var(--panel); color: var(--muted); cursor: pointer; font-size: 18px;
+    display: none; align-items: center; justify-content: center; transition: all .15s;
+  }
+  .back-top:hover { border-color: var(--accent); color: var(--accent); }
+  .back-top.visible { display: flex; }
+  /* toast */
+  #toast {
+    position: fixed; top: 20px; left: 50%; transform: translateX(-50%); z-index: 100;
+    padding: 10px 24px; border-radius: 10px; font-size: 14px; font-weight: 600;
+    pointer-events: none; opacity: 0; transition: opacity .3s;
+  }
+  #toast.show { opacity: 1; }
+  #toast.ok { background: var(--ok); color: #0a1a10; }
+  #toast.bad { background: var(--bad); color: #1a0a0a; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🍌 OTOBANANA 预览</h1>
+  <nav class="tabs" id="tabs">
+    <button class="tab active" data-tab="trend">🔥 Trend 趋势</button>
+    <button class="tab" data-tab="new">🆕 New 最新</button>
+    <button class="tab" data-tab="for_men">♂️ For Men 男性向</button>
+  </nav>
+  <label class="adult-switch" id="adultWrap">
+    <input type="checkbox" id="adult" checked> 显示成人内容
+  </label>
+  <div class="status" id="status"></div>
+</header>
+<main>
+  <div id="mainContent">
+  <div class="loader" id="loader">加载中...</div>
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="empty" style="display:none">暂无内容</div>
+  <div class="end-tip hidden" id="endTip">— 已加载全部 —</div>
+  <div class="bottom-loader" id="bottomLoader">加载中...</div>
+  <div id="sentinel"></div>
+  </div><!-- /#mainContent -->
+
+  <!-- 作者页 -->
+  <div id="userView" style="display:none">
+    <div class="user-header">
+      <button class="back-btn" id="backBtn">← 返回</button>
+      <img id="userAvatar" alt="" style="display:none">
+      <div class="noavatar" id="userAvatarFallback" style="display:none">👤</div>
+      <span class="name" id="userName"></span>
+    </div>
+    <div class="loader" id="userLoader">加载中...</div>
+    <div class="grid" id="userGrid"></div>
+    <div class="empty" id="userEmpty" style="display:none">暂无作品</div>
+    <div class="end-tip hidden" id="userEndTip">— 已加载全部 —</div>
+    <div class="bottom-loader" id="userBottomLoader">加载中...</div>
+    <div id="userSentinel"></div>
+  </div>
+</main>
+<div id="playerbar">
+<button class="back-top" id="backTop" title="回到顶部">⬆</button>
+<div id="toast"></div>
+  <div class="now" id="nowPlaying">未播放</div>
+  <audio id="player" controls preload="none"></audio>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const state = { tab: "trend", isAdult: true, cursor: null, items: [], loading: false };
+const userState = { userId: null, cursor: null, items: [], loading: false, mainScrollY: 0, avatarUrl: "" };
+
+function getUserId(cast) {
+  const post = cast.post || {};
+  const user = post.user || {};
+  // 优先用 user 对象内的 id
+  if (user.id || user.user_id) return user.id || user.user_id;
+  // 回退：从头像 URL 中提取 /users/{uuid}/
+  const avatar = user.avatar_url || "";
+  const m = avatar.match(/\/users\/([a-f0-9-]{36})\//i);
+  if (m) return m[1];
+  // 再回退：从封面图 URL 中提取
+  const thumb = cast.thumbnail_url || "";
+  const m2 = thumb.match(/\/users\/([a-f0-9-]{36})\//i);
+  return m2 ? m2[1] : "";
+}
+
+const esc = s => (s ?? "").replace(/[&<>"']/g, c =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const fmt = (v, unit = "") => v == null ? "-" : Number(v).toLocaleString() + unit;
+
+function cardHTML(c) {
+  const post = c.post || {};
+  const user = post.user || {};
+  const title = post.title || post.mask_title || "未命名";
+  const thumb = c.thumbnail_url
+    ? `<img src="/api/thumb?url=${encodeURIComponent(c.thumbnail_url)}" alt="">`
+    : `<div class="placeholder">🎧</div>`;
+  const avatar = user.avatar_url
+    ? `<img src="/api/thumb?url=${encodeURIComponent(user.avatar_url)}" alt="">`
+    : `<div class="noavatar">👤</div>`;
+  const score = c.score != null ? `<span class="score">⭐ ${fmt(c.score)}</span>` : "";
+  const meta = [
+    `▶ ${fmt(post.play_count)}`,
+    `❤ ${fmt(post.like_count)}`,
+    `💬 ${fmt(post.comment_count)}`,
+    `🍌 ${fmt(post.gift_banana)}`,
+  ].map(h => `<span>${h}</span>`).join("");
+  return `
+  <div class="card" data-url="${esc(c.audio_url)}" data-cast='${esc(JSON.stringify(c))}'>
+    <div class="thumb">${thumb}<span class="duration">${esc(c.duration_time || "")}</span>${score}</div>
+    <div class="body">
+      <div class="title">${esc(title)}</div>
+      <div class="author" data-user-id="${esc(getUserId(c))}">${avatar}<span>${esc(user.name || user.username || "未知作者")}</span></div>
+      <div class="meta">${meta}</div>
+      <div class="desc">${esc(post.text || post.mask_text || "")}</div>
+      <div class="actions">
+        <button class="action btn-play">▶ 播放</button>
+        <button class="action btn-dl">⬇ 下载</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+async function loadCasts(reset = false) {
+  if (state.loading) return;
+  state.loading = true;
+  if (reset) { state.cursor = null; state.items = []; }
+  $("loader").style.display = "block";
+  $("empty").style.display = "none";
+  try {
+    const q = new URLSearchParams({ tab: state.tab, is_adult: state.isAdult ? "true" : "false" });
+    if (state.cursor) q.set("cursor", state.cursor);
+    const r = await fetch("/api/casts?" + q);
+    const data = await r.json();
+    if (data.error) throw new Error(data.error);
+    const list = data.data || [];
+    state.items = reset ? list : state.items.concat(list);
+    state.cursor = (data.next_cursor && data.next_cursor.trim()) ? data.next_cursor : null;
+    render();
+    $("status").textContent = `共 ${state.items.length} 条` + (state.cursor ? "" : " · 已到末尾");
+    // 已到末尾时显示结束提示
+    $("endTip").classList.toggle("hidden", !!state.cursor);
+    // 首屏不足一屏时自动触发预加载（最多连续3次，防止死循环）
+    if (state.cursor && !reset && document.body.scrollHeight <= window.innerHeight * 1.5) {
+      if (!state._autoLoads) state._autoLoads = 0;
+      if (state._autoLoads < 3) { state._autoLoads++; loadCasts(false); return; }
+    }
+    if (reset) state._autoLoads = 0;
+  } catch (e) {
+    $("status").textContent = "加载失败: " + e.message;
+  } finally {
+    state.loading = false;
+    $("loader").style.display = "none";
+    $("bottomLoader").classList.remove("show");
+  }
+}
+
+function render() {
+  const grid = $("grid");
+  grid.innerHTML = state.items.map(cardHTML).join("");
+  $("empty").style.display = state.items.length ? "none" : "block";
+}
+
+// ===== 事件委托：统一处理播放/下载/作者点击（覆盖主列表+作者页） =====
+document.addEventListener("click", e => {
+  const btn = e.target.closest("button");
+  const card = e.target.closest(".card");
+  if (!card) return;
+  if (btn && btn.classList.contains("btn-play")) { playCast(card); return; }
+  if (btn && btn.classList.contains("btn-dl")) { downloadCast(card); return; }
+  // 作者点击：仅主列表生效（作者页内不再跳转）
+  const authorEl = e.target.closest(".author");
+  if (authorEl && authorEl.dataset.userId && card.closest("#grid")) {
+    const cast = JSON.parse(card.dataset.cast);
+    const post = cast.post || {};
+    const user = post.user || {};
+    console.log("[author click] userId=" + authorEl.dataset.userId + " name=" + (user.name || user.username));
+    showUser(authorEl.dataset.userId, user.name || user.username || "未知作者", user.avatar_url || "");
+  }
+});
+
+function playCast(card) {
+  const url = card.dataset.url;
+  const cast = JSON.parse(card.dataset.cast);
+  const post = cast.post || {};
+  const user = post.user || {};
+  const author = user.name || user.username || "";
+  const title = post.title || "未命名";
+  $("nowPlaying").textContent = author ? `▶ ${author} - ${title}` : `▶ ${title}`;
+  const player = $("player");
+  player.src = "/api/stream?url=" + encodeURIComponent(url);
+  player.play().catch(() => {});
+  document.querySelectorAll(".card").forEach(c => c.classList.remove("playing"));
+  card.classList.add("playing");
+  // 滚动到播放栏（小屏用户可能看不到底部栏）
+  $("playerbar").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+async function downloadCast(card) {
+  const btn = card.querySelector(".btn-dl");
+  if (btn.classList.contains("running")) return;
+  btn.classList.add("running"); btn.textContent = "下载中...";
+  try {
+    const cast = JSON.parse(card.dataset.cast);
+    const r = await fetch("/api/download", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cast })
+    });
+    const data = await r.json();
+    if (data.error) throw new Error(data.error);
+    pollTask(data.task_id, btn);
+    showToast("已加入下载队列", "ok");
+  } catch (e) {
+    btn.classList.remove("running"); btn.textContent = "失败";
+    btn.classList.add("failed");
+    console.error(e);
+  }
+}
+
+function pollTask(taskId, btn) {
+  let n = 0;
+  const t = setInterval(async () => {
+    n++;
+    try {
+      const r = await fetch("/api/tasks");
+      const tasks = await r.json();
+      const tsk = tasks[taskId];
+      if (!tsk) return;
+      if (tsk.status === "done") {
+        clearInterval(t);
+        btn.classList.remove("running"); btn.classList.add("done");
+        btn.textContent = "✓ 完成";
+        showToast("下载完成！", "ok");
+      } else if (tsk.status === "failed") {
+        clearInterval(t);
+        btn.classList.remove("running"); btn.classList.add("failed");
+        btn.textContent = "✗ 失败";
+        showToast("下载失败: " + tsk.msg, "bad");
+      }
+    } catch (e) {}
+    if (n > 600) clearInterval(t); // 10 分钟上限
+  }, 1000);
+}
+
+// ===== 作者页 =====
+function showUser(userId, userName, avatarUrl) {
+  if (!userId) return;
+  userState.mainScrollY = window.scrollY;
+  userState.userId = userId;
+  userState.cursor = null;
+  userState.items = [];
+  userState.avatarUrl = avatarUrl || "";
+  $("userName").textContent = userName;
+  if (avatarUrl) {
+    $("userAvatar").src = "/api/thumb?url=" + encodeURIComponent(avatarUrl);
+    $("userAvatar").style.display = "";
+    $("userAvatarFallback").style.display = "none";
+  } else {
+    $("userAvatar").style.display = "none";
+    $("userAvatarFallback").style.display = "";
+  }
+  // 切换显示
+  $("mainContent").style.display = "none";
+  $("userView").style.display = "";
+  window.scrollTo({ top: 0 });
+  loadUserCasts(true);
+}
+
+function hideUser() {
+  $("userView").style.display = "none";
+  $("mainContent").style.display = "";
+  // 恢复主列表可见性
+  $("grid").style.display = "";
+  render();
+  if (state.items.length === 0) {
+    $("empty").style.display = "block";
+  }
+  $("endTip").classList.toggle("hidden", !!state.cursor);
+  window.scrollTo({ top: userState.mainScrollY });
+}
+
+async function loadUserCasts(reset = false) {
+  if (userState.loading) return;
+  userState.loading = true;
+  if (reset) { userState.cursor = null; userState.items = []; }
+  $("userLoader").style.display = "block";
+  $("userEmpty").style.display = "none";
+  try {
+    const q = new URLSearchParams({ is_adult: state.isAdult ? "true" : "false" });
+    if (userState.cursor) q.set("cursor", userState.cursor);
+    const r = await fetch(`/api/user/${userState.userId}/casts?${q}`);
+    const data = await r.json();
+    if (data.error) throw new Error(data.error);
+    const list = data.data || [];
+    // 作者页：没有封面的作品用作者头像作为 fallback
+    if (userState.avatarUrl) {
+      list.forEach(c => { if (!c.thumbnail_url) c.thumbnail_url = userState.avatarUrl; });
+    }
+    userState.items = reset ? list : userState.items.concat(list);
+    userState.cursor = (data.next_cursor && data.next_cursor.trim()) ? data.next_cursor : null;
+    $("userGrid").innerHTML = userState.items.map(cardHTML).join("");
+    $("userEmpty").style.display = userState.items.length ? "none" : "block";
+    $("userEndTip").classList.toggle("hidden", !!userState.cursor);
+    // 首屏预加载
+    if (userState.cursor && !reset && document.body.scrollHeight <= window.innerHeight * 1.5) {
+      if (!userState._autoLoads) userState._autoLoads = 0;
+      if (userState._autoLoads < 3) { userState._autoLoads++; loadUserCasts(false); return; }
+    }
+    if (reset) userState._autoLoads = 0;
+  } catch (e) {
+    $("userEmpty").style.display = "block";
+    $("userEmpty").textContent = "加载失败: " + e.message;
+  } finally {
+    userState.loading = false;
+    $("userLoader").style.display = "none";
+    $("userBottomLoader").classList.remove("show");
+  }
+}
+
+// 作者页无限滚动
+new IntersectionObserver(entries => {
+  if (entries[0].isIntersecting && !userState.loading && userState.cursor) {
+    $("userBottomLoader").classList.add("show");
+    loadUserCasts(false);
+  }
+}, { rootMargin: "800px" }).observe($("userSentinel"));
+
+// 返回按钮
+$("backBtn").addEventListener("click", hideUser);
+
+let _toastTimer;
+function showToast(msg, type = "ok") {
+  const el = $("toast");
+  clearTimeout(_toastTimer);
+  el.textContent = msg;
+  el.className = type + " show";
+  _toastTimer = setTimeout(() => el.classList.remove("show"), 3000);
+}
+
+// 事件绑定
+document.querySelectorAll(".tab").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.tab = btn.dataset.tab;
+    // for_men 强制成人内容
+    $("adultWrap").style.opacity = state.tab === "for_men" ? "0.4" : "1";
+    if (state.tab === "for_men") $("adult").checked = true;
+    if ($("userView").style.display !== "none") hideUser();
+    loadCasts(true);
+  });
+});
+$("adult").addEventListener("change", () => {
+  state.isAdult = $("adult").checked;
+  if ($("userView").style.display !== "none") hideUser();
+  loadCasts(true);
+});
+
+// 无限滚动:哨兵进入视口(或不足一屏)时自动加载下一页
+const sentinel = $("sentinel");
+new IntersectionObserver(entries => {
+  if (entries[0].isIntersecting && !state.loading && state.cursor) {
+    $("bottomLoader").classList.add("show");
+    loadCasts(false);
+  }
+}, { rootMargin: "800px" }).observe(sentinel);
+
+// 回到顶部按钮
+const backTop = $("backTop");
+backTop.addEventListener("click", () => window.scrollTo({ top: 0, behavior: "smooth" }));
+window.addEventListener("scroll", () => {
+  backTop.classList.toggle("visible", window.scrollY > window.innerHeight);
+});
+
+// 全局图片加载失败处理（事件委托，避免 innerHTML 中多层转义）
+document.addEventListener("error", e => {
+  const img = e.target;
+  if (img.tagName !== "IMG") return;
+  if (!img.src || img.src === window.location.href) return; // 跳过空 src（如占位 img）
+  // 判断是封面图还是头像
+  const isAvatar = img.parentElement && img.parentElement.classList.contains("author");
+  const div = document.createElement("div");
+  div.className = isAvatar ? "noavatar" : "placeholder";
+  div.textContent = isAvatar ? "👤" : "🎧";
+  img.replaceWith(div);
+}, true);
+
+// 初始加载
+loadCasts(true);
+</script>
+</body>
+</html>

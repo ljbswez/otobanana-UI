@@ -17,7 +17,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, quote
 
 # 复用已有下载脚本的代理探测 / 下载逻辑
 # 文件名可能因环境而异(main.py / だうんろだ.py),自适应查找含 download_cast 的模块
@@ -431,6 +431,63 @@ def _follow_user(user_id, follow):
     return True
 
 
+def _fetch_followees(cursor):
+    """获取当前登录用户关注的作者列表(分页,按 Laravel 数字页码 page)。"""
+    uid = _credential.get("user_id")
+    if not uid:
+        raise AuthRequiredError("需要登录,并在登录面板填写你的主页 UUID")
+    _ensure_access_token()
+    url = f"{API_BASE}/api/users/{uid}/followees"
+    if cursor:
+        url += f"?page={quote(str(cursor))}"
+    response = dl.SESSION.get(url, headers=dl.HEADERS, timeout=dl.TIMEOUT)
+    if _is_auth_failure(response) and _ensure_access_token():
+        response = dl.SESSION.get(url, headers=dl.HEADERS, timeout=dl.TIMEOUT)
+    if _is_auth_failure(response):
+        raise AuthRequiredError("需要登录(凭证无效或已过期,请重新提取)")
+    response.raise_for_status()
+    data = response.json()
+    # followees 用 Laravel 数字分页(next_page_url?page=N);统一映射为 next_cursor 供前端使用
+    nxt = data.get("next_cursor")
+    if not nxt and data.get("next_page_url"):
+        parsed = urlparse(data["next_page_url"])
+        qs = parse_qs(parsed.query)
+        nxt = (qs.get("cursor") or qs.get("page") or [None])[0]
+    data["next_cursor"] = nxt
+    return data
+
+
+def _fetch_followees_all():
+    """一次性抓取全部关注作者(自动翻页合并,基于 last_page/next_page_url 判定)。"""
+    uid = _credential.get("user_id")
+    if not uid:
+        raise AuthRequiredError("需要登录,并在登录面板填写你的主页 UUID")
+    _ensure_access_token()
+    all_users = []
+    page = 1
+    while True:
+        url = f"{API_BASE}/api/users/{uid}/followees?page={page}"
+        response = dl.SESSION.get(url, headers=dl.HEADERS, timeout=dl.TIMEOUT)
+        if _is_auth_failure(response) and _ensure_access_token():
+            response = dl.SESSION.get(url, headers=dl.HEADERS, timeout=dl.TIMEOUT)
+        if _is_auth_failure(response):
+            raise AuthRequiredError("需要登录(凭证无效或已过期,请重新提取)")
+        response.raise_for_status()
+        data = response.json()
+        all_users.extend(data.get("data") or [])
+        last_page = data.get("last_page")
+        if last_page is None:
+            if not data.get("next_page_url"):
+                break
+        elif page >= int(last_page):
+            break
+        page += 1
+        if page > 200:  # 安全上限,防止异常无限翻页
+            print("[followees] 超过 200 页上限,停止翻页")
+            break
+    return {"data": all_users, "next_cursor": None, "total": len(all_users)}
+
+
 def _start_download(cast, base_dir):
     task_id = f"{int(time.time() * 1000)}-{threading.get_ident()}"
     with _tasks_lock:
@@ -603,6 +660,12 @@ class Handler(BaseHTTPRequestHandler):
                     self._send_json({"logged_in": bool(_credential.get("access_token")),
                                      "user_id": _credential.get("user_id") or "",
                                      "mode": "refresh" if _credential.get("refresh_token") else "static"})
+            elif u.path == "/api/followees":
+                if (q.get("all") or ["0"])[0] == "1":
+                    self._send_json(_fetch_followees_all())
+                else:
+                    cursor = (q.get("cursor") or [None])[0]
+                    self._send_json(_fetch_followees(cursor))
             elif u.path == "/api/diagnose":
                 self._send_json(_diagnose())
             elif u.path.startswith("/api/user/") and u.path.endswith("/casts"):

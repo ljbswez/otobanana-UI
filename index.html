@@ -92,6 +92,50 @@
   .more.hidden { display: none; }
   .end-tip { text-align: center; color: var(--muted); font-size: 13px; padding: 26px 0; }
   .end-tip.hidden { display: none; }
+  /* 我的关注(分组流) */
+  #followeesView { max-width: 1280px; margin: 0 auto; }
+  .fg-layout { display: flex; gap: 16px; align-items: flex-start; }
+  .fg-dir {
+    position: sticky; top: 64px; width: 210px; flex-shrink: 0;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    max-height: calc(100vh - 84px); display: flex; flex-direction: column; overflow: hidden;
+    transition: width .18s ease;
+  }
+  .fg-dir-head { display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 12px; border-bottom: 1px solid var(--line); font-size: 13px; font-weight: 700; }
+  .fg-dir-head button { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 12px; padding: 2px 6px; }
+  .fg-dir-head button:hover { color: var(--accent); }
+  .fg-dir-search { margin: 8px 10px 4px; padding: 7px 10px; background: var(--card);
+    border: 1px solid var(--line); border-radius: 8px; color: var(--text); font-size: 12px; outline: none; }
+  .fg-dir-search:focus { border-color: var(--accent2); }
+  .fg-dir-list { flex: 1; overflow-y: auto; padding: 4px 6px 8px; }
+  .fg-dir-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+    border-radius: 8px; cursor: pointer; font-size: 12px; color: var(--text); }
+  .fg-dir-item:hover { background: var(--card); }
+  .fg-dir-item.active { background: var(--accent); color: #1a0a12; font-weight: 600; }
+  .fg-dir-item img, .fg-dir-item .fg-dir-avatar { width: 24px; height: 24px; border-radius: 50%; flex-shrink: 0; }
+  .fg-dir-item .fg-dir-avatar { background: var(--card); display: flex; align-items: center; justify-content: center; font-size: 11px; }
+  .fg-dir-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fg-dir-empty { padding: 16px 12px; text-align: center; color: var(--muted); font-size: 12px; }
+  .fg-main { flex: 1; min-width: 0; }
+  #followeesView.collapsed-dir .fg-dir { display: none; }
+  #followeesView.collapsed-dir .fg-main { width: 100%; }
+  .fg-group { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); padding: 14px; margin-bottom: 18px; }
+  .fg-author { display: flex; align-items: center; gap: 12px; cursor: pointer; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+  .fg-avatar { width: 44px; height: 44px; border-radius: 50%; background: var(--panel); flex-shrink: 0; font-size: 20px; display: flex; align-items: center; justify-content: center; }
+  .fg-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .fg-name { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fg-name:hover { color: var(--accent2); }
+  .fg-username { font-size: 12px; color: var(--muted); font-weight: 400; }
+  .fg-bio { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fg-stats { font-size: 11px; color: var(--muted); }
+  .fg-follow { flex-shrink: 0; }
+  .fg-casts { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; padding-top: 12px; }
+  .fg-more { display: block; margin: 12px auto 0; border: 1px solid var(--line); background: var(--card);
+    color: var(--text); padding: 8px 24px; border-radius: 999px; cursor: pointer; font-size: 13px; transition: all .15s; }
+  .fg-more:hover { border-color: var(--accent); color: var(--accent); }
+  .fg-more:disabled { opacity: .5; cursor: wait; }
+  .fg-more.hidden { display: none; }
   .empty { text-align: center; color: var(--muted); padding: 60px 0; }
   /* ----- 作者页 ----- */
   .user-header {
@@ -242,6 +286,7 @@
     <button class="tab" data-tab="new">🆕 New 最新</button>
     <button class="tab" data-tab="for_men">♂️ For Men 男性向</button>
     <button class="tab" data-tab="timeline">🕒 关注动态</button>
+    <button class="tab" data-tab="followees">⭐ 我的关注</button>
     <button class="tab" data-tab="likes">❤️ 我的喜欢</button>
   </nav>
   <label class="adult-switch" id="adultWrap">
@@ -281,6 +326,27 @@
     <button class="more" id="userMoreBtn" style="display:none">加载下一页</button>
     <div class="bottom-loader" id="userBottomLoader">加载中...</div>
     <div id="userSentinel"></div>
+  </div>
+  <!-- 我的关注(分组流 + 左侧作者目录) -->
+  <div id="followeesView" style="display:none">
+    <div class="fg-layout">
+      <aside class="fg-dir" id="fgDir">
+        <div class="fg-dir-head">
+          <span>👥 作者 <span id="fgDirCount"></span></span>
+          <button id="fgDirToggle" title="收起/展开目录">◀</button>
+        </div>
+        <input class="fg-dir-search" id="fgDirSearch" placeholder="搜索作者名/ID...">
+        <div class="fg-dir-list" id="fgDirList"></div>
+        <div class="fg-dir-empty" id="fgDirEmpty" style="display:none">无匹配作者</div>
+      </aside>
+      <div class="fg-main">
+        <div class="loader" id="followeesLoader">加载中...</div>
+        <div class="empty" id="followeesEmpty" style="display:none">还没有关注任何作者<br>去作者页点「＋ 关注」吧</div>
+        <div id="followeesList"></div>
+        <button class="more" id="followeesMoreBtn" style="display:none">加载更多作者</button>
+        <div class="end-tip hidden" id="followeesEndTip">— 已加载全部关注 —</div>
+      </div>
+    </div>
   </div>
 </main>
 <!-- 登录模态框 -->
@@ -793,6 +859,243 @@ function pollTask(taskId, btn) {
   }, 1000);
 }
 
+// ===== 我的关注(分组流) =====
+const followeesState = {
+  cursor: null,
+  loading: false,
+  groups: [],      // {user, casts[], buffer[], castCursor, castsLoading, castsAll}
+  loadedAll: false,
+};
+
+async function loadFollowees(reset = true) {
+  if (followeesState.loading) return;
+  followeesState.loading = true;
+  $("followeesLoader").style.display = "block";
+  $("followeesEmpty").style.display = "none";
+  try {
+    // 一次性抓取全部关注作者(后端自动翻页合并),目录可定位任意作者
+    const r = await fetch("/api/followees?all=1");
+    const data = await r.json();
+    if (data.error) {
+      if (r.status === 401) {
+        state.loggedIn = false; state.userId = "";
+        updateAuthUI();
+        showToast("需要登录:" + data.error, "bad");
+      }
+      throw new Error(data.error);
+    }
+    const list = data.data || [];
+    if (reset) followeesState.groups = [];
+    list.forEach(u => {
+      if (!followeesState.groups.some(g => g.user.id === u.id)) {
+        followeesState.groups.push({ user: u, casts: [], buffer: [], castCursor: null, castsLoading: false, castsAll: false });
+      }
+    });
+    followeesState.cursor = null;
+    followeesState.loadedAll = true;
+    renderFollowees();
+  } catch (e) {
+    $("followeesEmpty").style.display = followeesState.groups.length ? "none" : "block";
+    showToast("加载失败: " + e.message, "bad");
+  } finally {
+    followeesState.loading = false;
+    $("followeesLoader").style.display = "none";
+  }
+}
+
+// 每组投稿:每次展示 5 条,先用缓冲补足,不足再拉下一页(10 条/页,多余进缓冲)
+async function loadGroupCasts(group) {
+  if (group.castsLoading || group.castsAll) return;
+  group.castsLoading = true;
+  try {
+    let shown = 0;
+    while (group.buffer.length && shown < 5) { group.casts.push(group.buffer.shift()); shown++; }
+    if (shown < 5) {
+      const url = `/api/user/${group.user.id}/casts?is_adult=${state.isAdult ? "true" : "false"}`
+        + (group.castCursor ? `&cursor=${encodeURIComponent(group.castCursor)}` : "");
+      const r = await fetch(url);
+      const data = await r.json();
+      if (data.error) throw new Error(data.error);
+      const list = data.data || [];
+      const need = 5 - shown;
+      group.casts.push(...list.slice(0, need));
+      group.buffer.push(...list.slice(need));
+      group.castCursor = data.next_cursor || null;
+      if (!group.castCursor) {
+        // 已到最后一页:把缓冲剩余全部并入展示,避免尾部投稿丢失
+        while (group.buffer.length) group.casts.push(group.buffer.shift());
+        group.castsAll = true;
+      }
+    }
+  } catch (e) {
+    showToast(`加载 ${group.user.name || group.user.username || "作者"} 的投稿失败: ${e.message}`, "bad");
+  } finally {
+    group.castsLoading = false;
+    renderFgGroup(group);   // 只更新该分组,避免 100+ 组全量重建
+    updateCardPlaying();
+  }
+}
+
+// 增量更新单个分组的投稿区与"加载更多"按钮
+function renderFgGroup(g) {
+  const el = document.querySelector(`.fg-group[data-uid="${CSS.escape(g.user.id)}"]`);
+  if (!el) return;
+  el.querySelector(".fg-casts").innerHTML = g.casts.map(cardHTML).join("");
+  const moreBtn = el.querySelector(".fg-more");
+  moreBtn.classList.toggle("hidden", g.castsAll || g.castsLoading);
+  moreBtn.textContent = g.castsLoading ? "加载中..." : (g.casts.length ? "⬇ 加载更多投稿" : "加载投稿");
+}
+
+// 分组进入视口附近时自动加载其投稿(按需,避免一次拉取全部作者的投稿)
+const fgObserver = new IntersectionObserver(entries => {
+  entries.forEach(en => {
+    if (!en.isIntersecting) return;
+    const g = followeesState.groups.find(x => x.user.id === en.target.dataset.uid);
+    if (g && !g.casts.length && !g.castsLoading) loadGroupCasts(g);
+  });
+}, { rootMargin: "400px" });
+
+function observeFgGroups() {
+  document.querySelectorAll(".fg-group:not([data-observed])").forEach(el => {
+    el.dataset.observed = "1";
+    fgObserver.observe(el);
+  });
+}
+
+function renderFollowees() {
+  $("followeesList").innerHTML = followeesState.groups.map(g => `
+    <div class="fg-group" data-uid="${esc(g.user.id)}">
+      <div class="fg-author" title="查看作者主页">
+        ${g.user.avatar_url
+          ? `<img class="fg-avatar" src="/api/thumb?url=${encodeURIComponent(g.user.avatar_url)}" alt="">`
+          : `<div class="fg-avatar">👤</div>`}
+        <div class="fg-info">
+          <div class="fg-name">${esc(g.user.name || g.user.username || "未知作者")} <span class="fg-username">@${esc(g.user.username || "")}</span></div>
+          <div class="fg-bio">${esc(g.user.bio || "")}</div>
+          <div class="fg-stats">关注 ${fmt(g.user.followee_count)} · 粉丝 ${fmt(g.user.follower_count)}</div>
+        </div>
+        <button class="batch-btn followed fg-follow">✓ 已关注</button>
+      </div>
+      <div class="fg-casts">${g.casts.map(cardHTML).join("")}</div>
+      <button class="fg-more ${g.castsAll || g.castsLoading ? "hidden" : ""}" data-more-uid="${esc(g.user.id)}">
+        ${g.castsLoading ? "加载中..." : g.casts.length ? "⬇ 加载更多投稿" : "加载投稿"}
+      </button>
+    </div>`).join("");
+  $("followeesEmpty").style.display = followeesState.groups.length ? "none" : "block";
+  $("followeesMoreBtn").style.display = "none";  // 全量加载,无需分页按钮
+  $("followeesEndTip").classList.toggle("hidden", !followeesState.groups.length);
+  $("followeesEndTip").textContent = followeesState.groups.length ? `— 共 ${followeesState.groups.length} 位关注作者 —` : "";
+  updateCardPlaying();  // 组内卡片也可能在播放中
+  renderFolloweesDir();
+  observeFgGroups();    // 滚动按需加载各组投稿
+}
+
+// ===== 左侧作者目录 =====
+function renderFolloweesDir() {
+  const q = $("fgDirSearch").value.trim().toLowerCase();
+  $("fgDirCount").textContent = `(${followeesState.groups.length}${followeesState.loadedAll ? "" : "+"})`;
+  const items = followeesState.groups
+    .filter(g => !q || (g.user.name || "").toLowerCase().includes(q) || (g.user.username || "").toLowerCase().includes(q));
+  $("fgDirList").innerHTML = items.map(g => `
+    <div class="fg-dir-item" data-uid="${esc(g.user.id)}" title="${esc(g.user.name || g.user.username || "")}">
+      ${g.user.avatar_url
+        ? `<img src="/api/thumb?url=${encodeURIComponent(g.user.avatar_url)}" alt="">`
+        : `<span class="fg-dir-avatar">👤</span>`}
+      <span class="fg-dir-name">${esc(g.user.name || g.user.username || "?")}</span>
+    </div>`).join("");
+  $("fgDirEmpty").style.display = followeesState.groups.length && !items.length ? "block" : "none";
+  highlightDir();
+}
+
+// 点击目录项:平滑滚动到对应作者分组
+$("fgDirList").addEventListener("click", e => {
+  const item = e.target.closest(".fg-dir-item");
+  if (!item) return;
+  const el = document.querySelector(`.fg-group[data-uid="${CSS.escape(item.dataset.uid)}"]`);
+  if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+});
+
+// 搜索过滤目录
+$("fgDirSearch").addEventListener("input", () => renderFolloweesDir());
+
+// 折叠/展开目录(临时,不持久化——目录常态显示,刷新后总是展开)
+$("fgDirToggle").addEventListener("click", () => {
+  $("followeesView").classList.toggle("collapsed-dir");
+  $("fgDirToggle").textContent = $("followeesView").classList.contains("collapsed-dir") ? "▶" : "◀";
+});
+
+// 滚动时自动高亮当前可见作者(节流)
+let _fgScrollTimer = null;
+function highlightDir() {
+  if ($("followeesView").style.display === "none") return;
+  const groups = document.querySelectorAll(".fg-group");
+  if (!groups.length) return;
+  let cur = null;
+  const top = window.scrollY + 150;
+  for (const g of groups) {
+    if (g.offsetTop <= top) cur = g.dataset.uid;
+    else break;
+  }
+  // 底部盲区:页面接近最底部时,直接高亮最后一个分组
+  if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 40) {
+    cur = groups[groups.length - 1].dataset.uid;
+  }
+  document.querySelectorAll(".fg-dir-item").forEach(i => i.classList.toggle("active", i.dataset.uid === cur));
+}
+window.addEventListener("scroll", () => {
+  if (_fgScrollTimer) return;
+  _fgScrollTimer = setTimeout(() => { _fgScrollTimer = null; highlightDir(); }, 120);
+}, { passive: true });
+
+// 取关:从分组流移除该作者区块
+async function unfollowGroup(group) {
+  if (group.unfollowing) return;
+  group.unfollowing = true;
+  try {
+    const r = await fetch(`/api/user/${group.user.id}/follow`, { method: "DELETE" });
+    const data = await r.json();
+    if (data.error) {
+      const err = new Error(data.error);
+      err.status = r.status;
+      throw err;
+    }
+    followeesState.groups = followeesState.groups.filter(g => g !== group);
+    renderFollowees();
+    showToast(`已取消关注 ${group.user.name || group.user.username || "该作者"}`, "ok");
+  } catch (e) {
+    if (e.status === 401) {
+      state.loggedIn = false; state.userId = "";
+      updateAuthUI();
+      showToast("登录已失效,请重新登录", "bad");
+    } else {
+      showToast("取关失败: " + e.message, "bad");
+    }
+  } finally {
+    group.unfollowing = false;
+  }
+}
+
+$("followeesList").addEventListener("click", e => {
+  const followBtn = e.target.closest(".fg-follow");
+  if (followBtn) {
+    const g = followeesState.groups.find(g => g.user.id === followBtn.closest(".fg-group").dataset.uid);
+    if (g) unfollowGroup(g);
+    return;
+  }
+  const moreBtn = e.target.closest(".fg-more");
+  if (moreBtn) {
+    const g = followeesState.groups.find(g => g.user.id === moreBtn.dataset.moreUid);
+    if (g) loadGroupCasts(g);
+    return;
+  }
+  const authorEl = e.target.closest(".fg-author");
+  if (authorEl) {
+    const g = followeesState.groups.find(g => g.user.id === authorEl.closest(".fg-group").dataset.uid);
+    if (g) showUser(g.user.id, g.user.name || g.user.username || "未知作者", g.user.avatar_url || "");
+  }
+});
+$("followeesMoreBtn").addEventListener("click", () => loadFollowees(false));
+
 // ===== 作者页 =====
 // 勾选状态管理(仅作者页卡片有 .card-check)
 document.addEventListener("change", e => {
@@ -993,6 +1296,7 @@ function showUser(userId, userName, avatarUrl) {
   }
   // 切换显示
   $("mainContent").style.display = "none";
+  $("followeesView").style.display = "none";
   $("userView").style.display = "";
   window.scrollTo({ top: 0 });
   loadUserCasts(true);
@@ -1000,14 +1304,18 @@ function showUser(userId, userName, avatarUrl) {
 
 function hideUser() {
   $("userView").style.display = "none";
-  $("mainContent").style.display = "";
-  // 恢复主列表可见性
-  $("grid").style.display = "";
-  render();
-  if (state.items.length === 0) {
-    $("empty").style.display = "block";
+  if (state.tab === "followees") {
+    $("followeesView").style.display = "block";
+  } else {
+    $("mainContent").style.display = "";
+    // 恢复主列表可见性
+    $("grid").style.display = "";
+    render();
+    if (state.items.length === 0) {
+      $("empty").style.display = "block";
+    }
+    $("endTip").classList.toggle("hidden", !!state.cursor);
   }
-  $("endTip").classList.toggle("hidden", !!state.cursor);
   window.scrollTo({ top: userState.mainScrollY });
 }
 
@@ -1089,12 +1397,20 @@ document.querySelectorAll(".tab").forEach(btn => {
     $("adultWrap").style.opacity = state.tab === "for_men" ? "0.4" : "1";
     if (state.tab === "for_men") $("adult").checked = true;
     if ($("userView").style.display !== "none") hideUser();
-    // 关注动态 / 我的喜欢 需要登录
-    if ((state.tab === "timeline" || state.tab === "likes") && !state.loggedIn) {
+    // 关注动态 / 我的关注 / 我的喜欢 需要登录
+    if ((state.tab === "timeline" || state.tab === "followees" || state.tab === "likes") && !state.loggedIn) {
       showToast("该页面需要登录", "bad");
       openLogin();
       return;
     }
+    if (state.tab === "followees") {
+      $("mainContent").style.display = "none";
+      $("followeesView").style.display = "block";
+      loadFollowees(true);
+      return;
+    }
+    $("followeesView").style.display = "none";
+    $("mainContent").style.display = "block";
     loadCasts(true);
   });
 });
@@ -1128,7 +1444,7 @@ async function logout() {
   state.loggedIn = false; state.userId = "";
   updateAuthUI();
   // 若停留在需要登录的页,切回公开的 trend
-  if (state.tab === "timeline" || state.tab === "likes") {
+  if (state.tab === "timeline" || state.tab === "likes" || state.tab === "followees") {
     document.querySelector('.tab[data-tab="trend"]').click();
   }
   // 在作者页时同步关注按钮为未登录状态
@@ -1220,6 +1536,12 @@ $("loginSubmit").addEventListener("click", async () => {
     closeLogin();
     showToast("登录成功" + (state.loginMode === "refresh" ? "(自动续期)" : ""), "ok");
     if (state.tab === "timeline" || state.tab === "likes") loadCasts(true);
+    if (state.tab === "followees") {
+      // 未登录时点 followees 会先弹登录框,登录成功后需补切视图再加载
+      $("mainContent").style.display = "none";
+      $("followeesView").style.display = "block";
+      loadFollowees(true);
+    }
   } catch (e) {
     $("loginMsg").textContent = "登录失败: " + e.message;
   } finally {

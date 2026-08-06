@@ -142,6 +142,48 @@
   #toast.show { opacity: 1; }
   #toast.ok { background: var(--ok); color: #0a1a10; }
   #toast.bad { background: var(--bad); color: #1a0a0a; }
+  /* 登录 */
+  #loginBtn { margin-left: auto; }
+  #loginBtn.logged { border-color: var(--ok); color: var(--ok); }
+  .modal {
+    position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,.55);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .modal-box {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 20px 24px; max-width: 540px; width: 92%; max-height: 86vh; overflow: auto;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .modal-box h3 { font-size: 16px; }
+  .modal-box ol { padding-left: 20px; font-size: 13px; color: var(--muted); line-height: 1.8; }
+  .modal-box ol b { color: var(--text); }
+  .modal-box a { color: var(--accent2); }
+  .modal-box pre {
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 10px; font-size: 11px; overflow: auto; white-space: pre-wrap;
+    word-break: break-all; max-height: 170px; color: var(--muted);
+  }
+  .modal-box input {
+    background: var(--card); border: 1px solid var(--line); color: var(--text);
+    border-radius: 8px; padding: 9px 10px; font-size: 13px; width: 100%;
+  }
+  .modal-box input:focus { outline: none; border-color: var(--accent2); }
+  .modal-box textarea {
+    background: var(--card); border: 1px solid var(--line); color: var(--text);
+    border-radius: 8px; padding: 9px 10px; font-size: 12px; width: 100%;
+    resize: vertical; font-family: inherit; line-height: 1.5;
+  }
+  .modal-box textarea:focus { outline: none; border-color: var(--accent2); }
+  .modal-row { display: flex; gap: 8px; }
+  .modal-row button {
+    flex: 1; border: 1px solid var(--line); background: var(--card); color: var(--text);
+    border-radius: 8px; padding: 9px 0; font-size: 13px; font-weight: 600; cursor: pointer; transition: all .15s;
+  }
+  .modal-row button:hover { border-color: var(--accent); color: var(--accent); }
+  .modal-row button.primary { background: var(--accent); border-color: var(--accent); color: #1a0a12; }
+  .modal-row button.primary:hover { filter: brightness(1.1); color: #1a0a12; }
+  .modal-row button:disabled { opacity: .5; cursor: wait; }
+  .modal-msg { font-size: 13px; color: var(--bad); min-height: 18px; word-break: break-all; }
 </style>
 </head>
 <body>
@@ -151,10 +193,13 @@
     <button class="tab active" data-tab="trend">🔥 Trend 趋势</button>
     <button class="tab" data-tab="new">🆕 New 最新</button>
     <button class="tab" data-tab="for_men">♂️ For Men 男性向</button>
+    <button class="tab" data-tab="timeline">🕒 关注动态</button>
+    <button class="tab" data-tab="likes">❤️ 我的喜欢</button>
   </nav>
   <label class="adult-switch" id="adultWrap">
     <input type="checkbox" id="adult" checked> 显示成人内容
   </label>
+  <button class="batch-btn" id="loginBtn">🔑 登录</button>
   <div class="status" id="status"></div>
 </header>
 <main>
@@ -189,6 +234,42 @@
     <div id="userSentinel"></div>
   </div>
 </main>
+<!-- 登录模态框 -->
+<div class="modal" id="loginModal" style="display:none">
+  <div class="modal-box">
+    <h3>🔑 OTOBANANA 登录(谷歌)</h3>
+    <ol>
+      <li>浏览器打开 <a href="https://otobanana.com" target="_blank" rel="noopener">otobanana.com</a>,用谷歌账号登录</li>
+      <li>登录后按 <b>F12</b> → <b>Console</b>(控制台),粘贴下面脚本回车</li>
+      <li>把控制台输出的 <b>两行</b>(REFRESH_TOKEN= 和 CODE_VERIFIER=)<b>整体复制</b>,粘贴到下方输入框</li>
+      <li>点"登录":工具会用它换取 access token 并<b>自动续期</b>,之后无需再操作</li>
+    </ol>
+    <pre id="extractScript">(() => {
+  const ck = {};
+  document.cookie.split(";").map(c => c.trim()).filter(Boolean).forEach(c => {
+    const eq = c.indexOf("=");
+    ck[eq > 0 ? c.slice(0, eq) : c] = eq > 0 ? c.slice(eq + 1) : c;
+  });
+  const rt = ck["otobanana_refresh_token"] || "";
+  const cv = ck["otobanana_code_verifier"] || "";
+  if (rt) {
+    console.log("REFRESH_TOKEN=" + rt);
+    console.log("CODE_VERIFIER=" + (cv || "(无)"));
+  } else {
+    console.log("未找到 refresh_token,请确认已用谷歌登录 otobanana.com 后重试;或改用 Network 面板复制 Authorization 请求头");
+  }
+})();</pre>
+    <div class="modal-row"><button id="copyScript">📋 复制脚本</button></div>
+    <textarea id="loginToken" rows="3" placeholder="粘贴脚本输出的两行 REFRESH_TOKEN= / CODE_VERIFIER=" spellcheck="false"></textarea>
+    <input id="loginUserId" placeholder="选填:你的主页 UUID(我的喜欢页需要,个人页 URL 末尾的 36 位)">
+    <div class="modal-row">
+      <button id="loginCancel">关闭</button>
+      <button id="logoutBtn" style="display:none">退出登录</button>
+      <button class="primary" id="loginSubmit">登录</button>
+    </div>
+    <div class="modal-msg" id="loginMsg"></div>
+  </div>
+</div>
 <div id="playerbar">
 <button class="back-top" id="backTop" title="回到顶部">⬆</button>
 <div id="toast"></div>
@@ -198,7 +279,7 @@
 
 <script>
 const $ = id => document.getElementById(id);
-const state = { tab: "trend", isAdult: true, cursor: null, items: [], loading: false };
+const state = { tab: "trend", isAdult: true, cursor: null, items: [], loading: false, loggedIn: false, userId: "" };
 const userState = { userId: null, cursor: null, items: [], loading: false, mainScrollY: 0, avatarUrl: "", selected: new Set() };
 
 function getUserId(cast) {
@@ -223,6 +304,24 @@ const fmt = (v, unit = "") => v == null ? "-" : Number(v).toLocaleString() + uni
 
 // 卡片的稳定标识:优先 post_ptr_id,缺失时退回 audio_url
 const castKey = c => String(c.post_ptr_id ?? c.audio_url ?? "");
+
+// timeline/likes 条目结构与普通列表不同:音频/封面/post 在 c.cast 里,作者在 c.user 里
+// 归一化为标准 cast 结构,复用同一套卡片渲染
+function normalizeFeedItem(c) {
+  if (c && c.cast && (c.cast.audio_url || c.cast.post)) {
+    const cast = c.cast;
+    const post = cast.post || {};
+    const user = c.user || post.user || {};
+    return {
+      ...cast,
+      post: { ...post, user },
+      audio_url: cast.audio_url,
+      thumbnail_url: cast.thumbnail_url || user.avatar_url,
+      duration_time: cast.duration_time,
+    };
+  }
+  return c;
+}
 
 function cardHTML(c, showCheck = false) {
   const post = c.post || {};
@@ -272,9 +371,17 @@ async function loadCasts(reset = false) {
     if (state.cursor) q.set("cursor", state.cursor);
     const r = await fetch("/api/casts?" + q);
     const data = await r.json();
-    if (data.error) throw new Error(data.error);
+    if (data.error) {
+      if (r.status === 401) showToast("需要登录:" + data.error, "bad");
+      throw new Error(data.error);
+    }
     const list = data.data || [];
     state.items = reset ? list : state.items.concat(list);
+    // timeline/likes 的条目结构不同(数据在 cast 字段),渲染前归一化;
+    // 并只保留音频投稿(文本/图片动态没有 audio_url)
+    if (state.tab === "timeline" || state.tab === "likes") {
+      state.items = state.items.map(normalizeFeedItem).filter(c => c && c.audio_url);
+    }
     state.cursor = (data.next_cursor && data.next_cursor.trim()) ? data.next_cursor : null;
     render();
     $("status").textContent = `共 ${state.items.length} 条` + (state.cursor ? "" : " · 已到末尾");
@@ -616,6 +723,12 @@ document.querySelectorAll(".tab").forEach(btn => {
     $("adultWrap").style.opacity = state.tab === "for_men" ? "0.4" : "1";
     if (state.tab === "for_men") $("adult").checked = true;
     if ($("userView").style.display !== "none") hideUser();
+    // 关注动态 / 我的喜欢 需要登录
+    if ((state.tab === "timeline" || state.tab === "likes") && !state.loggedIn) {
+      showToast("该页面需要登录", "bad");
+      openLogin();
+      return;
+    }
     loadCasts(true);
   });
 });
@@ -623,6 +736,127 @@ $("adult").addEventListener("change", () => {
   state.isAdult = $("adult").checked;
   if ($("userView").style.display !== "none") hideUser();
   loadCasts(true);
+});
+
+// ===== 登录(OTOBANANA 谷歌登录凭证回填) =====
+function updateAuthUI() {
+  const btn = $("loginBtn");
+  btn.textContent = state.loggedIn ? "🔒 已登录" : "🔑 登录";
+  btn.classList.toggle("logged", !!state.loggedIn);
+}
+
+function openLogin() {
+  $("loginModal").style.display = "flex";
+  $("loginMsg").textContent = "";
+  $("loginToken").value = "";
+  $("loginUserId").value = state.userId || "";
+  $("logoutBtn").style.display = state.loggedIn ? "" : "none";
+  $("loginSubmit").textContent = state.loggedIn ? "保存" : "登录";
+  setTimeout(() => $("loginToken").focus(), 50);
+}
+
+function closeLogin() { $("loginModal").style.display = "none"; }
+
+async function logout() {
+  try { await fetch("/api/logout", { method: "POST" }); } catch (e) {}
+  state.loggedIn = false; state.userId = "";
+  updateAuthUI();
+  // 若停留在需要登录的页,切回公开的 trend
+  if (state.tab === "timeline" || state.tab === "likes") {
+    document.querySelector('.tab[data-tab="trend"]').click();
+  }
+  showToast("已退出登录", "ok");
+}
+
+$("loginBtn").addEventListener("click", () => openLogin());
+
+$("copyScript").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText($("extractScript").textContent);
+    showToast("脚本已复制,到 otobanana.com 控制台粘贴执行", "ok");
+  } catch (e) {
+    showToast("复制失败,请手动全选复制", "bad");
+  }
+});
+
+$("loginCancel").addEventListener("click", closeLogin);
+$("logoutBtn").addEventListener("click", async () => {
+  await logout();
+  closeLogin();
+});
+$("loginModal").addEventListener("click", e => { if (e.target === $("loginModal")) closeLogin(); });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && $("loginModal").style.display !== "none") closeLogin();
+});
+
+$("loginSubmit").addEventListener("click", async () => {
+  const text = $("loginToken").value.trim();
+  const uid = $("loginUserId").value.trim();
+  const btn = $("loginSubmit");
+  btn.disabled = true;
+  // 已登录且未粘贴新凭证:仅保存主页 UUID
+  if (state.loggedIn && !text) {
+    if (!uid) { $("loginMsg").textContent = "请填写主页 UUID"; btn.disabled = false; return; }
+    btn.textContent = "保存中...";
+    try {
+      const r = await fetch("/api/update-user", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user_id: uid })
+      });
+      const data = await r.json();
+      if (data.error) {
+        const err = new Error(data.error);
+        err.status = r.status;
+        throw err;
+      }
+      state.userId = data.user_id || "";
+      closeLogin();
+      showToast("主页 UUID 已保存", "ok");
+    } catch (e) {
+      $("loginMsg").textContent = "保存失败: " + e.message;
+      // 服务端已无登录态时,同步前端状态并提示重新登录
+      if (e.status === 401 || /未登录/.test(e.message)) {
+        state.loggedIn = false; state.userId = "";
+        updateAuthUI();
+      }
+    } finally {
+      btn.disabled = false; btn.textContent = "保存";
+    }
+    return;
+  }
+  if (!text) { $("loginMsg").textContent = "请先粘贴凭证"; btn.disabled = false; return; }
+  btn.textContent = "验证中...";
+  const body = { user_id: uid };
+  // 支持两种输入:脚本输出的两行 REFRESH_TOKEN=/CODE_VERIFIER=(refresh 模式),或单行 access token(静态模式)
+  const rtM = text.match(/REFRESH_TOKEN=(\S+)/);
+  if (rtM) {
+    const cvM = text.match(/CODE_VERIFIER=(\S+)/);
+    body.refresh_token = rtM[1];
+    body.code_verifier = cvM ? cvM[1] : "";
+  } else {
+    body.credential = text;
+  }
+  try {
+    const r = await fetch("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    const data = await r.json();
+    if (data.error) throw new Error(data.error);
+    state.loggedIn = true;
+    state.userId = data.user_id || "";
+    state.loginMode = data.mode || "static";
+    updateAuthUI();
+    closeLogin();
+    showToast("登录成功" + (state.loginMode === "refresh" ? "(自动续期)" : ""), "ok");
+    if (state.tab === "timeline" || state.tab === "likes") loadCasts(true);
+  } catch (e) {
+    $("loginMsg").textContent = "登录失败: " + e.message;
+  } finally {
+    btn.disabled = false; btn.textContent = state.loggedIn ? "保存" : "登录";
+  }
 });
 
 // 无限滚动:哨兵进入视口(或不足一屏)时自动加载下一页
@@ -660,6 +894,13 @@ document.addEventListener("error", e => {
   div.textContent = isAvatar ? "👤" : "🎧";
   img.replaceWith(div);
 }, true);
+
+// 登录态初始化
+fetch("/api/auth-status").then(r => r.json()).then(s => {
+  state.loggedIn = !!s.logged_in;
+  state.userId = s.user_id || "";
+  updateAuthUI();
+}).catch(() => {});
 
 // 初始加载
 loadCasts(true);

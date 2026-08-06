@@ -63,11 +63,149 @@ ENDPOINTS = {
     "trend": ("/api/casts/scoreindex", False),
     "new": ("/api/casts/latestindex", False),
     "for_men": ("/api/casts/scoreindex/for_men", True),
+    "timeline": ("/api/timelines", False),   # 关注动态(需登录)
+    "likes": ("/api/likes", False),          # 我的喜欢(需登录,实际路径 /api/users/{uuid}/likes)
 }
+
+# ---- 登录态(OTOBANANA 凭证) ----
+# OTOBANANA 用 AWS Cognito + PKCE OAuth;谷歌登录后浏览器 cookie 里有
+# otobanana_refresh_token / otobanana_code_verifier,可换取 access token 并自动续期。
+_AWS_CLIENT_ID = "60l60r8dj9k48rjbi41e602bd1"
+_AUTH_TOKEN_URL = "https://auth.prod.otobanana.com/oauth2/token"
+
+# 两种凭证模式:
+# 1. refresh 模式:refresh_token 非空,access token 过期自动换(谷歌登录推荐)
+# 2. 静态模式:refresh_token 为空,直接用用户提供的 access token(过期需重新粘贴)
+_credential = {"refresh_token": "", "code_verifier": "", "access_token": "", "access_expires_at": 0, "user_id": ""}
+_credential_file = os.path.join(_HERE, "otobanana_token.json")
+_auth_lock = threading.RLock()  # RLock:_ensure_access_token 内会嵌套 _apply_auth
+
+
+class AuthRequiredError(Exception):
+    """需要登录(或凭证失效)时抛出,接口返回 401。"""
+
+
+def _apply_auth():
+    """把当前 access token 写入全局会话;未登录则移除。"""
+    with _auth_lock:
+        if _credential.get("access_token"):
+            dl.SESSION.headers["authorization"] = _credential["access_token"]
+        else:
+            dl.SESSION.headers.pop("authorization", None)
+
+
+def _exchange_access_token(refresh_token, code_verifier):
+    """用 refresh token 换 access token,返回 (access_token, expires_in, new_refresh_token)。"""
+    data = {
+        "grant_type": "refresh_token",
+        "client_id": _AWS_CLIENT_ID,
+        "refresh_token": refresh_token,
+    }
+    if code_verifier:
+        data["code_verifier"] = code_verifier
+    resp = dl.SESSION.post(_AUTH_TOKEN_URL, data=data, headers=dl.HEADERS, timeout=dl.TIMEOUT)
+    resp.raise_for_status()
+    j = resp.json()
+    return j.get("access_token"), j.get("expires_in"), j.get("refresh_token")
+
+
+def _ensure_access_token():
+    """确保 access token 有效;refresh 模式下过期自动续期。返回是否可用。"""
+    with _auth_lock:
+        if not _credential.get("refresh_token"):
+            return bool(_credential.get("access_token"))
+        if _credential.get("access_token") and _credential.get("access_expires_at", 0) > time.time():
+            return True
+        try:
+            at, expires_in, new_rt = _exchange_access_token(
+                _credential["refresh_token"], _credential.get("code_verifier") or "")
+            if not at:
+                print("[auth] 刷新 token 失败:响应无 access_token")
+                return False
+            _credential["access_token"] = at
+            _credential["access_expires_at"] = time.time() + int(expires_in or 3500) - 60
+            if new_rt:
+                _credential["refresh_token"] = new_rt
+            _save_credential()
+            _apply_auth()
+            return True
+        except Exception as e:
+            print(f"[auth] 刷新 token 失败: {e}")
+            return False
+
+
+def _save_credential():
+    try:
+        with open(_credential_file, "w", encoding="utf-8") as f:
+            json.dump({k: _credential[k] for k in
+                       ("refresh_token", "code_verifier", "access_token", "access_expires_at", "user_id")},
+                      f, ensure_ascii=False)
+        # 凭证文件含长期有效的 refresh token,尽量收紧权限(Unix 生效)
+        try:
+            os.chmod(_credential_file, 0o600)
+        except Exception:
+            pass
+    except Exception as e:
+        print(f"[auth] 保存凭证失败: {e}")
+
+
+def _load_credential():
+    if os.path.isfile(_credential_file):
+        try:
+            with open(_credential_file, encoding="utf-8") as f:
+                saved = json.load(f)
+            if saved.get("refresh_token") or saved.get("access_token"):
+                _credential["refresh_token"] = saved.get("refresh_token") or ""
+                _credential["code_verifier"] = saved.get("code_verifier") or ""
+                _credential["access_token"] = saved.get("access_token") or ""
+                _credential["access_expires_at"] = saved.get("access_expires_at") or 0
+                _credential["user_id"] = saved.get("user_id") or ""
+                print("[auth] 已加载本地登录凭证")
+            else:
+                # 旧格式(credential/header_value):视为静态 access token
+                old = (saved.get("credential") or saved.get("token")
+                       or saved.get("header_value") or "")
+                if old:
+                    _credential["access_token"] = old
+                    _credential["user_id"] = saved.get("user_id") or ""
+                    print("[auth] 已加载旧格式登录凭证(静态 token)")
+        except Exception:
+            pass
+    _apply_auth()
+
+
+def _probe_token(cred):
+    """探测静态 access token 是否有效(裸值或 Bearer 前缀)。返回 (ok, header_value)。"""
+    for header in (cred, f"Bearer {cred}"):
+        try:
+            r = dl.SESSION.get(f"{API_BASE}/api/timelines?is_adult=true",
+                               headers={**dl.HEADERS, "authorization": header}, timeout=dl.TIMEOUT)
+            if r.status_code == 200:
+                return True, header
+        except Exception:
+            continue
+    return False, ""
 
 _download_pool = ThreadPoolExecutor(max_workers=2)
 _tasks = {}  # task_id -> {"status": "running|done|failed", "msg": ...}
 _tasks_lock = threading.Lock()
+
+# 代理转发(/api/stream、/api/thumb)只允许 OTOBANANA 相关域名,
+# 防止登录后带 authorization 头的会话被跨站/SSRF 利用外泄凭证
+_ALLOWED_PROXY_HOSTS = (
+    "otobanana.com", "www.otobanana.com",
+    "api.v2.otobanana.com", "api.v3.otobanana.com",
+    "media.otobanana.com", "auth.prod.otobanana.com",
+    "support.otobanana.com",
+)
+
+
+def _is_allowed_proxy_url(url):
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except Exception:
+        return False
+    return host in _ALLOWED_PROXY_HOSTS or host.endswith(".otobanana.com")
 
 # ---- 批量下载:勾选下载 / 作者页"下载全部" ----
 _batch_pool = ThreadPoolExecutor(max_workers=4)  # 批量下载并发数
@@ -122,15 +260,122 @@ def _prune_batch_tasks(keep=100):
             del _dl_locks[k]
 
 
+def _is_auth_failure(response):
+    """判断响应是否为认证失败:401 必是;400 仅当 body 带认证失败特征
+    (如 /api/timelines 未登录返回 400 + code=verify_failed)。"""
+    if response.status_code == 401:
+        return True
+    if response.status_code == 400:
+        try:
+            j = response.json()
+        except Exception:
+            return False
+        code = str(j.get("code") or "")
+        msg = str(j.get("message") or "")
+        return "verify" in code.lower() or "認証" in msg or "auth" in msg.lower()
+    return False
+
+
+def _summarize(r):
+    """把 API 响应压缩成脱敏摘要(状态码/结构/条数/首条标题),不暴露完整内容。"""
+    s = {"status": r.status_code}
+    try:
+        j = r.json()
+        s["keys"] = list(j.keys())[:10]
+        data = j.get("data") or []
+        s["data_len"] = len(data)
+        if data:
+            first = data[0]
+            s["first_keys"] = list(first.keys())[:10]
+            s["first_keys_all"] = list(first.keys())
+            s["fields"] = {k: k in first for k in
+                           ("audio_url", "thumbnail_url", "post", "user", "id", "post_ptr_id",
+                            "cast_id", "duration_time", "score", "created_at")}
+            post = first.get("post") or {}
+            s["first_title"] = (post.get("title") or first.get("title") or "")[:40]
+            s["first_has_audio"] = bool(first.get("audio_url"))
+            cast_obj = first.get("cast") or {}
+            user_obj = first.get("user") or {}
+            if isinstance(cast_obj, dict):
+                s["cast_keys"] = list(cast_obj.keys())[:14]
+                s["cast_has_audio"] = bool(cast_obj.get("audio_url"))
+                s["cast_has_thumbnail"] = bool(cast_obj.get("thumbnail_url"))
+                s["cast_has_post"] = bool(cast_obj.get("post"))
+                s["cast_title"] = str((cast_obj.get("post") or {}).get("title") or cast_obj.get("title") or "")[:40]
+            else:
+                s["cast_type"] = type(cast_obj).__name__
+            if isinstance(user_obj, dict):
+                s["user_keys"] = list(user_obj.keys())[:8]
+            else:
+                s["user_type"] = type(user_obj).__name__
+    except Exception:
+        s["raw"] = r.text[:300]
+    return s
+
+
+def _diagnose():
+    """登录诊断:直接探测 timeline / likes,返回结构摘要,供排查"登录后无数据"。"""
+    with _auth_lock:
+        out = {
+            "logged_in": bool(_credential.get("access_token")),
+            "mode": "refresh" if _credential.get("refresh_token") else "static",
+            "user_id": _credential.get("user_id") or "(未设置)",
+            "has_refresh_token": bool(_credential.get("refresh_token")),
+        }
+    _ensure_access_token()
+    try:
+        r = dl.SESSION.get(f"{API_BASE}/api/timelines?is_adult=true",
+                           headers=dl.HEADERS, timeout=dl.TIMEOUT)
+        out["timeline"] = _summarize(r)
+    except Exception as e:
+        out["timeline"] = {"error": str(e)[:200]}
+    uid = _credential.get("user_id")
+    if uid:
+        try:
+            r = dl.SESSION.get(f"{API_BASE}/api/users/{uid}/likes?is_adult=true",
+                               headers=dl.HEADERS, timeout=dl.TIMEOUT)
+            out["likes"] = _summarize(r)
+        except Exception as e:
+            out["likes"] = {"error": str(e)[:200]}
+    else:
+        out["likes"] = {"error": "未设置主页 UUID(登录面板里填)"}
+    return out
+
+
 def _fetch_list(tab, is_adult, cursor):
+    _ensure_access_token()
     path, force_adult = ENDPOINTS[tab]
     if force_adult:
         is_adult = "true"
-    url = f"{API_BASE}{path}?is_adult={is_adult}"
+    if tab == "likes":
+        uid = _credential.get("user_id")
+        if not uid:
+            raise AuthRequiredError("我的喜欢页需要登录,并在登录面板填写你的主页 UUID")
+        url = f"{API_BASE}/api/users/{uid}/likes?is_adult={is_adult}"
+    else:
+        url = f"{API_BASE}{path}?is_adult={is_adult}"
     if cursor:
         url += f"&cursor={cursor}"
     response = dl.SESSION.get(url, headers=dl.HEADERS, timeout=dl.TIMEOUT)
-    response.raise_for_status()
+    if _is_auth_failure(response) and _ensure_access_token():
+        # 可能是 access token 过期:刷新后重试一次
+        response = dl.SESSION.get(url, headers=dl.HEADERS, timeout=dl.TIMEOUT)
+    if _is_auth_failure(response):
+        try:
+            msg = response.json().get("message") or ""
+        except Exception:
+            msg = ""
+        raise AuthRequiredError(f"需要登录:{msg}" if msg else "需要登录(凭证无效或已过期,请重新提取)")
+    # 诊断:打印受保护 tab 的响应结构,便于排查"登录后无数据"
+    if tab in ("timeline", "likes") and response.status_code == 200:
+        try:
+            _j = response.json()
+            _first = _j.get("data") or []
+            _inner = list(_first[0].keys())[:6] if _first else []
+            print(f"[fetch] {tab} 200 keys={list(_j.keys())[:8]} data_len={len(_first)} first_keys={_inner}")
+        except Exception:
+            pass
+    response.raise_for_status()  # 其余 400/5xx 原样上抛,不误报为登录问题
     data = response.json()
     # 兼容两种翻页格式
     if not data.get("next_cursor") and data.get("next_page_url"):
@@ -142,10 +387,13 @@ def _fetch_list(tab, is_adult, cursor):
 
 def _fetch_user_casts(user_id, is_adult, cursor):
     """获取某个作者的作品列表"""
+    _ensure_access_token()
     url = f"{API_BASE}/api/users/{user_id}/casts?is_adult={is_adult}"
     if cursor:
         url += f"&cursor={cursor}"
     response = dl.SESSION.get(url, headers=dl.HEADERS, timeout=dl.TIMEOUT)
+    if response.status_code == 401 and _ensure_access_token():
+        response = dl.SESSION.get(url, headers=dl.HEADERS, timeout=dl.TIMEOUT)
     response.raise_for_status()
     data = response.json()
     # 兼容两种翻页格式：部分API返回 next_page_url 而非 next_cursor
@@ -289,10 +537,24 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _check_origin(self):
+        """拒绝来自非本服务的跨站请求(浏览器 Origin/Referer 校验)。"""
+        origin = self.headers.get("Origin") or self.headers.get("Referer") or ""
+        if not origin:
+            return True  # 非浏览器请求(curl/脚本)放行
+        try:
+            host = (urlparse(origin).hostname or "").lower()
+        except Exception:
+            return False
+        return host in ("127.0.0.1", "localhost")
+
     # ---------- GET ----------
     def do_GET(self):
         u = urlparse(self.path)
         q = parse_qs(u.query)
+        if u.path != "/" and not self._check_origin():
+            self._send_json({"error": "跨站请求被拒绝"}, status=403)
+            return
         try:
             if u.path == "/":
                 self._send_file(os.path.join(_HERE, "index.html"), "text/html; charset=utf-8")
@@ -309,6 +571,13 @@ class Handler(BaseHTTPRequestHandler):
             elif u.path == "/api/tasks":
                 with _tasks_lock, _batch_lock:
                     self._send_json({**dict(_tasks), **dict(_batch_tasks)})
+            elif u.path == "/api/auth-status":
+                with _auth_lock:
+                    self._send_json({"logged_in": bool(_credential.get("access_token")),
+                                     "user_id": _credential.get("user_id") or "",
+                                     "mode": "refresh" if _credential.get("refresh_token") else "static"})
+            elif u.path == "/api/diagnose":
+                self._send_json(_diagnose())
             elif u.path.startswith("/api/user/") and u.path.endswith("/casts"):
                 # /api/user/{user_id}/casts
                 user_id = u.path[len("/api/user/"):-len("/casts")]
@@ -317,16 +586,28 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(_fetch_user_casts(user_id, is_adult, cursor))
             else:
                 self.send_error(404)
+        except AuthRequiredError as e:
+            self._send_json({"error": str(e)}, status=401)
         except Exception as e:
-            self._send_json({"error": str(e)}, status=500)
+            print(f"[error] GET {self.path}: {e}")
+            self._send_json({"error": "内部错误,详见服务端日志"}, status=500)
 
     # ---------- POST ----------
     def do_POST(self):
+        if not self._check_origin():
+            self._send_json({"error": "跨站请求被拒绝"}, status=403)
+            return
         u = urlparse(self.path)
         if u.path == "/api/download":
             self._post_download()
         elif u.path == "/api/batch-download":
             self._post_batch_download()
+        elif u.path == "/api/login":
+            self._post_login()
+        elif u.path == "/api/update-user":
+            self._post_update_user()
+        elif u.path == "/api/logout":
+            self._post_logout()
         else:
             self.send_error(404)
 
@@ -346,7 +627,8 @@ class Handler(BaseHTTPRequestHandler):
             task_id = _start_download(cast, os.getcwd())
             self._send_json({"task_id": task_id})
         except Exception as e:
-            self._send_json({"error": str(e)}, status=500)
+            print(f"[error] POST download: {e}")
+            self._send_json({"error": "内部错误,详见服务端日志"}, status=500)
 
     def _post_batch_download(self):
         """批量下载:body 传 casts 数组(勾选)或 user_id(作者全部)。"""
@@ -364,7 +646,90 @@ class Handler(BaseHTTPRequestHandler):
             task_id = _start_batch_download(user_id, casts, is_adult, os.getcwd())
             self._send_json({"task_id": task_id})
         except Exception as e:
-            self._send_json({"error": str(e)}, status=500)
+            print(f"[error] POST batch-download: {e}")
+            self._send_json({"error": "内部错误,详见服务端日志"}, status=500)
+
+    def _post_login(self):
+        """接收凭证并验证,支持两种模式:
+        - refresh_token + code_verifier:谷歌登录,自动续期(推荐)
+        - credential:直接给 access token(静态,过期需重新粘贴)
+        """
+        try:
+            body = self._read_json_body()
+            user_id = (body.get("user_id") or "").strip()
+            refresh_token = (body.get("refresh_token") or "").strip()
+            code_verifier = (body.get("code_verifier") or "").strip()
+            if refresh_token:
+                with _auth_lock:
+                    _credential["refresh_token"] = refresh_token
+                    _credential["code_verifier"] = code_verifier
+                    _credential["access_token"] = ""
+                    _credential["access_expires_at"] = 0
+                    if user_id:
+                        _credential["user_id"] = user_id
+                if not _ensure_access_token():  # 立即换一次验证
+                    with _auth_lock:
+                        _credential["refresh_token"] = _credential["code_verifier"] = ""
+                    _apply_auth()
+                    self._send_json({"error": "refresh token 无效或已过期,请重新提取"}, status=401)
+                    return
+                _save_credential()
+                self._send_json({"ok": True, "mode": "refresh", "user_id": _credential["user_id"]})
+                return
+            # 静态 access token
+            cred = (body.get("credential") or body.get("token") or "").strip()  # 兼容旧字段名
+            if not cred:
+                self._send_json({"error": "缺少凭证"}, status=400)
+                return
+            ok, header = _probe_token(cred)
+            if not ok:
+                self._send_json({"error": "凭证无效或已过期,请重新提取"}, status=401)
+                return
+            with _auth_lock:
+                _credential["refresh_token"] = ""
+                _credential["code_verifier"] = ""
+                _credential["access_token"] = header
+                _credential["access_expires_at"] = 0
+                if user_id:
+                    _credential["user_id"] = user_id
+            _apply_auth()
+            _save_credential()
+            self._send_json({"ok": True, "mode": "static", "user_id": _credential["user_id"]})
+        except Exception as e:
+            print(f"[error] POST login: {e}")
+            self._send_json({"error": "内部错误,详见服务端日志"}, status=500)
+
+    def _post_update_user(self):
+        """已登录状态下单独更新主页 UUID(我的喜欢页需要)。"""
+        try:
+            body = self._read_json_body()
+            uid = (body.get("user_id") or "").strip()
+            with _auth_lock:
+                if not (_credential.get("access_token") or _credential.get("refresh_token")):
+                    self._send_json({"error": "未登录"}, status=401)
+                    return
+                if not uid:
+                    self._send_json({"error": "缺少 user_id"}, status=400)
+                    return
+                _credential["user_id"] = uid
+            _save_credential()
+            self._send_json({"ok": True, "user_id": uid})
+        except Exception as e:
+            print(f"[error] POST update-user: {e}")
+            self._send_json({"error": "内部错误,详见服务端日志"}, status=500)
+
+    def _post_logout(self):
+        with _auth_lock:
+            _credential["refresh_token"] = _credential["code_verifier"] = _credential["access_token"] = ""
+            _credential["access_expires_at"] = 0
+            _credential["user_id"] = ""
+        _apply_auth()
+        try:
+            if os.path.isfile(_credential_file):
+                os.remove(_credential_file)
+        except Exception:
+            pass
+        self._send_json({"ok": True})
 
     # ---------- 流式转发(支持 Range,音频可拖动进度条) ----------
     # 上游图片接口返回的 Content-Type 是 application/octet-stream,
@@ -379,6 +744,10 @@ class Handler(BaseHTTPRequestHandler):
         if not url or not url.startswith(("https://", "http://")):
             self.send_error(400, "invalid url")
             return
+        if not _is_allowed_proxy_url(url):
+            print(f"[proxy] 拒绝非白名单 URL: {url[:120]}")
+            self.send_error(403, "url not allowed")
+            return
         headers = dict(dl.HEADERS)
         headers.setdefault("Referer", "https://otobanana.com/")
         rng = self.headers.get("Range")
@@ -386,10 +755,12 @@ class Handler(BaseHTTPRequestHandler):
             headers["Range"] = rng
         try:
             # 图片请求不用 stream，完整下载后再发送，确保数据完整性
-            upstream = dl.SESSION.get(url, headers=headers, stream=not force_image, timeout=dl.TIMEOUT)
+            # allow_redirects=False:不跟随上游重定向,防止凭证随跨域重定向外泄
+            upstream = dl.SESSION.get(url, headers=headers, stream=not force_image,
+                                      timeout=dl.TIMEOUT, allow_redirects=False)
         except Exception as e:
             print(f"[proxy] 请求失败: {url[:120]} — {e}")
-            self.send_error(502, str(e))
+            self.send_error(502, "upstream request failed")
             return
 
         # ---- 图片：完整下载后发送 ----
@@ -400,7 +771,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 print(f"[proxy] 图片读取失败: {url[:120]} — {e}")
                 upstream.close()
-                self.send_error(502, str(e))
+                self.send_error(502, "image read failed")
                 return
             upstream.close()
             if upstream.status_code != 200:
@@ -450,6 +821,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    _load_credential()
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     print(f"OTOBANANA 预览服务已启动: http://127.0.0.1:{PORT}")
     print("按 Ctrl+C 停止")

@@ -15,7 +15,7 @@ import json
 import os
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -69,6 +69,58 @@ _download_pool = ThreadPoolExecutor(max_workers=2)
 _tasks = {}  # task_id -> {"status": "running|done|failed", "msg": ...}
 _tasks_lock = threading.Lock()
 
+# ---- 批量下载:勾选下载 / 作者页"下载全部" ----
+_batch_pool = ThreadPoolExecutor(max_workers=4)  # 批量下载并发数
+_batch_tasks = {}  # task_id -> {"status", "total", "done", "success", "failed", "current", "msg"}
+_batch_lock = threading.Lock()
+
+# 同一作品的文件级锁:防止单曲下载与批量下载并发写同一个 .part 文件造成损坏
+_dl_locks = {}  # key -> [threading.Lock, last_used_ts, busy_count]
+_dl_locks_guard = threading.Lock()
+
+
+def _locked_download_cast(cast, base_dir):
+    """带文件级互斥的 download_cast 包装。
+
+    锁 key 对齐 download_cast 的真实落盘路径(作者目录/标题.ext),
+    保证指向同一 .part 文件的下载串行执行。
+    """
+    post = cast.get("post", {}) or {}
+    audio_url = cast.get("audio_url") or ""
+    author = dl.get_author_name(post)
+    title = post.get("title") or "未命名"
+    ext = dl.get_extension(audio_url)
+    key = f"{base_dir}\x00{dl.sanitize(author)}\x00{dl.sanitize(title)}\x00{ext}"
+    with _dl_locks_guard:
+        entry = _dl_locks.get(key)
+        if entry is None:
+            entry = [threading.Lock(), time.time(), 0]
+            _dl_locks[key] = entry
+        entry[2] += 1  # busy 计数:持锁期间禁止被 prune 清理
+        lock = entry[0]
+    try:
+        with lock:
+            with _dl_locks_guard:
+                entry[1] = time.time()
+            return dl.download_cast(cast, base_dir)
+    finally:
+        with _dl_locks_guard:
+            entry[2] -= 1
+
+
+def _prune_batch_tasks(keep=100):
+    """只保留最近 keep 个已结束的批量任务,防止 /api/tasks 响应体无限增长。"""
+    with _batch_lock:
+        keys = [k for k, t in _batch_tasks.items() if t["status"] in ("done", "failed")]
+        for k in keys[:-keep]:
+            del _batch_tasks[k]
+    # 顺带清理超过 1 小时未使用且当前无人持有的文件锁,防止锁表无限增长
+    now = time.time()
+    with _dl_locks_guard:
+        stale = [k for k, (_, ts, busy) in _dl_locks.items() if busy == 0 and now - ts > 3600]
+        for k in stale:
+            del _dl_locks[k]
+
 
 def _fetch_list(tab, is_adult, cursor):
     path, force_adult = ENDPOINTS[tab]
@@ -111,13 +163,101 @@ def _start_download(cast, base_dir):
 
     def run():
         try:
-            ok, msg = dl.download_cast(cast, base_dir)
+            ok, msg = _locked_download_cast(cast, base_dir)
         except Exception as e:
             ok, msg = False, f"下载异常: {e}"
         with _tasks_lock:
             _tasks[task_id] = {"status": "done" if ok else "failed", "msg": msg}
 
     _download_pool.submit(run)
+    return task_id
+
+
+def _fetch_all_user_casts(user_id, is_adult):
+    """翻页拉取某个作者的全部作品,按 post_ptr_id 去重。
+
+    is_adult: "true" / "false" / "all"(两档都拉,与命令行版一致)。
+    某页失败时记入 errors 并停止该档翻页,已拉到的数据仍然可用。
+    返回 (cast 列表, 错误信息列表)。
+    """
+    seen = {}
+    errors = []
+    flags = ("false", "true") if is_adult == "all" else (is_adult,)
+    for flag in flags:
+        cursor = None
+        while True:
+            try:
+                data = _fetch_user_casts(user_id, flag, cursor)
+            except Exception as e:
+                errors.append(f"is_adult={flag} 拉取失败: {e}")
+                break
+            for cast in data.get("data", []):
+                cid = cast.get("post_ptr_id")
+                # 统一用字符串做去重 key(None 时退回 audio_url),避免 int/str 类型不一致导致重复
+                key = str(cid) if cid is not None else ("n:" + str(cast.get("audio_url") or ""))
+                seen.setdefault(key, cast)
+            nxt = data.get("next_cursor")
+            if not nxt or nxt == cursor:  # cursor 必须前进,防止 API 异常时无限翻页
+                break
+            cursor = nxt
+    return list(seen.values()), errors
+
+
+def _start_batch_download(user_id, casts, is_adult, base_dir):
+    """启动批量下载任务,返回 task_id。
+
+    两种模式:
+    - casts 非空:下载给定的 cast 列表(作者页勾选下载)
+    - casts 为空且 user_id 非空:自动翻页拉取该作者全部作品(下载全部)
+    并发下载复用 dl.download_cast,自带断点续传、跳过已存在、按作者分目录。
+    """
+    task_id = f"batch-{int(time.time() * 1000)}-{threading.get_ident()}"
+    with _batch_lock:
+        _batch_tasks[task_id] = {
+            "status": "running", "total": 0, "done": 0,
+            "success": 0, "failed": 0, "current": "准备中...", "msg": "",
+        }
+
+    def run():
+        items = list(casts) if casts else []
+        errors = []
+        if not items and user_id:
+            try:
+                items, errors = _fetch_all_user_casts(user_id, is_adult)
+            except Exception as e:
+                errors = [str(e)]
+        total = len(items)
+        with _batch_lock:
+            t = _batch_tasks[task_id]
+            t["total"] = total
+            t["current"] = f"共 {total} 个音频" if total else ""
+        if total == 0:
+            with _batch_lock:
+                _batch_tasks[task_id]["status"] = "failed"
+                _batch_tasks[task_id]["msg"] = "没有可下载的音频" + (f" ({errors[0]})" if errors else "")
+            _prune_batch_tasks()
+            return
+        futures = {_batch_pool.submit(_locked_download_cast, cast, base_dir): cast for cast in items}
+        for future in as_completed(futures):
+            try:
+                ok, msg = future.result()
+            except Exception as e:
+                ok, msg = False, f"下载异常: {e}"
+            with _batch_lock:
+                t = _batch_tasks[task_id]
+                t["done"] += 1
+                if ok:
+                    t["success"] += 1
+                else:
+                    t["failed"] += 1
+                t["current"] = msg
+                if t["done"] >= t["total"]:
+                    t["status"] = "done"
+                    tail = f"; 部分列表拉取失败: {errors[0]}" if errors else ""
+                    t["msg"] = f"下载完成: 成功 {t['success']} 个, 失败 {t['failed']} 个{tail}"
+        _prune_batch_tasks()
+
+    threading.Thread(target=run, daemon=True).start()
     return task_id
 
 
@@ -145,6 +285,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
         self.end_headers()
         self.wfile.write(body)
 
@@ -166,8 +307,8 @@ class Handler(BaseHTTPRequestHandler):
             elif u.path in ("/api/stream", "/api/thumb"):
                 self._proxy((q.get("url") or [""])[0], force_image=(u.path == "/api/thumb"))
             elif u.path == "/api/tasks":
-                with _tasks_lock:
-                    self._send_json(dict(_tasks))
+                with _tasks_lock, _batch_lock:
+                    self._send_json({**dict(_tasks), **dict(_batch_tasks)})
             elif u.path.startswith("/api/user/") and u.path.endswith("/casts"):
                 # /api/user/{user_id}/casts
                 user_id = u.path[len("/api/user/"):-len("/casts")]
@@ -182,17 +323,45 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- POST ----------
     def do_POST(self):
         u = urlparse(self.path)
-        if u.path != "/api/download":
+        if u.path == "/api/download":
+            self._post_download()
+        elif u.path == "/api/batch-download":
+            self._post_batch_download()
+        else:
             self.send_error(404)
-            return
+
+    def _read_json_body(self, max_bytes=10 * 1024 * 1024):
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > max_bytes:
+            raise ValueError(f"请求体过大(>{max_bytes} 字节)")
+        return json.loads(self.rfile.read(length) or b"{}")
+
+    def _post_download(self):
         try:
-            length = int(self.headers.get("Content-Length") or 0)
-            body = json.loads(self.rfile.read(length) or b"{}")
+            body = self._read_json_body()
             cast = body.get("cast")
             if not cast:
                 self._send_json({"error": "缺少 cast 数据"}, status=400)
                 return
             task_id = _start_download(cast, os.getcwd())
+            self._send_json({"task_id": task_id})
+        except Exception as e:
+            self._send_json({"error": str(e)}, status=500)
+
+    def _post_batch_download(self):
+        """批量下载:body 传 casts 数组(勾选)或 user_id(作者全部)。"""
+        try:
+            body = self._read_json_body()
+            casts = body.get("casts") or []
+            user_id = body.get("user_id") or ""
+            is_adult = body.get("is_adult") or "true"
+            if not isinstance(casts, list):
+                self._send_json({"error": "casts 必须是数组"}, status=400)
+                return
+            if not casts and not user_id:
+                self._send_json({"error": "缺少 casts 或 user_id"}, status=400)
+                return
+            task_id = _start_batch_download(user_id, casts, is_adult, os.getcwd())
             self._send_json({"task_id": task_id})
         except Exception as e:
             self._send_json({"error": str(e)}, status=500)

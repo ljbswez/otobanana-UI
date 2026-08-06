@@ -81,6 +81,7 @@
     color: var(--text); padding: 10px 32px; border-radius: 999px; cursor: pointer; font-size: 14px; }
   .more:hover { border-color: var(--accent); }
   .more:disabled { opacity: .5; cursor: not-allowed; }
+  .more.hidden { display: none; }
   .end-tip { text-align: center; color: var(--muted); font-size: 13px; padding: 26px 0; }
   .end-tip.hidden { display: none; }
   .empty { text-align: center; color: var(--muted); padding: 60px 0; }
@@ -96,6 +97,23 @@
     padding: 6px 14px; border-radius: 8px; cursor: pointer; font-size: 14px; transition: all .15s;
   }
   .back-btn:hover { border-color: var(--accent); color: var(--accent); }
+  /* 批量下载 */
+  .batch-btns { display: flex; gap: 8px; margin-left: auto; }
+  .batch-btn {
+    border: 1px solid var(--line); background: var(--panel); color: var(--text);
+    padding: 6px 14px; border-radius: 8px; cursor: pointer; font-size: 14px; transition: all .15s;
+    white-space: nowrap;
+  }
+  .batch-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .batch-btn.primary { background: var(--accent); border-color: var(--accent); color: #1a0a12; font-weight: 600; }
+  .batch-btn.primary:hover { filter: brightness(1.1); color: #1a0a12; }
+  .batch-btn.running { opacity: .7; cursor: wait; }
+  .batch-btn:disabled { opacity: .5; cursor: not-allowed; }
+  .card-check {
+    position: absolute; top: 8px; left: 8px; z-index: 3;
+    width: 20px; height: 20px; accent-color: var(--accent); cursor: pointer; opacity: .55;
+  }
+  .card:hover .card-check { opacity: 1; }
   #playerbar {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
     background: rgba(28,28,38,.97); border-top: 1px solid var(--line);
@@ -145,6 +163,7 @@
   <div class="grid" id="grid"></div>
   <div class="empty" id="empty" style="display:none">暂无内容</div>
   <div class="end-tip hidden" id="endTip">— 已加载全部 —</div>
+  <button class="more" id="moreBtn" style="display:none">加载下一页</button>
   <div class="bottom-loader" id="bottomLoader">加载中...</div>
   <div id="sentinel"></div>
   </div><!-- /#mainContent -->
@@ -156,11 +175,16 @@
       <img id="userAvatar" alt="" style="display:none">
       <div class="noavatar" id="userAvatarFallback" style="display:none">👤</div>
       <span class="name" id="userName"></span>
+      <div class="batch-btns">
+        <button class="batch-btn" id="dlSelBtn" style="display:none">⬇ 下载选中</button>
+        <button class="batch-btn primary" id="dlAllBtn">⬇ 下载全部</button>
+      </div>
     </div>
     <div class="loader" id="userLoader">加载中...</div>
     <div class="grid" id="userGrid"></div>
     <div class="empty" id="userEmpty" style="display:none">暂无作品</div>
     <div class="end-tip hidden" id="userEndTip">— 已加载全部 —</div>
+    <button class="more" id="userMoreBtn" style="display:none">加载下一页</button>
     <div class="bottom-loader" id="userBottomLoader">加载中...</div>
     <div id="userSentinel"></div>
   </div>
@@ -175,7 +199,7 @@
 <script>
 const $ = id => document.getElementById(id);
 const state = { tab: "trend", isAdult: true, cursor: null, items: [], loading: false };
-const userState = { userId: null, cursor: null, items: [], loading: false, mainScrollY: 0, avatarUrl: "" };
+const userState = { userId: null, cursor: null, items: [], loading: false, mainScrollY: 0, avatarUrl: "", selected: new Set() };
 
 function getUserId(cast) {
   const post = cast.post || {};
@@ -197,13 +221,20 @@ const esc = s => (s ?? "").replace(/[&<>"']/g, c =>
 
 const fmt = (v, unit = "") => v == null ? "-" : Number(v).toLocaleString() + unit;
 
-function cardHTML(c) {
+// 卡片的稳定标识:优先 post_ptr_id,缺失时退回 audio_url
+const castKey = c => String(c.post_ptr_id ?? c.audio_url ?? "");
+
+function cardHTML(c, showCheck = false) {
   const post = c.post || {};
   const user = post.user || {};
   const title = post.title || post.mask_title || "未命名";
-  const thumb = c.thumbnail_url
-    ? `<img src="/api/thumb?url=${encodeURIComponent(c.thumbnail_url)}" alt="">`
+  const thumbUrl = c.thumbnail_url || user.avatar_url;
+  const thumb = thumbUrl
+    ? `<img src="/api/thumb?url=${encodeURIComponent(thumbUrl)}" alt="">`
     : `<div class="placeholder">🎧</div>`;
+  const check = showCheck
+    ? `<input type="checkbox" class="card-check" data-cast-id="${esc(castKey(c))}"${userState.selected.has(castKey(c)) ? " checked" : ""} title="勾选后可批量下载">`
+    : "";
   const avatar = user.avatar_url
     ? `<img src="/api/thumb?url=${encodeURIComponent(user.avatar_url)}" alt="">`
     : `<div class="noavatar">👤</div>`;
@@ -216,7 +247,7 @@ function cardHTML(c) {
   ].map(h => `<span>${h}</span>`).join("");
   return `
   <div class="card" data-url="${esc(c.audio_url)}" data-cast='${esc(JSON.stringify(c))}'>
-    <div class="thumb">${thumb}<span class="duration">${esc(c.duration_time || "")}</span>${score}</div>
+    <div class="thumb">${check}${thumb}<span class="duration">${esc(c.duration_time || "")}</span>${score}</div>
     <div class="body">
       <div class="title">${esc(title)}</div>
       <div class="author" data-user-id="${esc(getUserId(c))}">${avatar}<span>${esc(user.name || user.username || "未知作者")}</span></div>
@@ -261,6 +292,8 @@ async function loadCasts(reset = false) {
     state.loading = false;
     $("loader").style.display = "none";
     $("bottomLoader").classList.remove("show");
+    // 还有下一页时显示"加载下一页"按钮
+    $("moreBtn").style.display = state.cursor ? "block" : "none";
   }
 }
 
@@ -348,11 +381,121 @@ function pollTask(taskId, btn) {
         showToast("下载失败: " + tsk.msg, "bad");
       }
     } catch (e) {}
-    if (n > 600) clearInterval(t); // 10 分钟上限
+    if (n > 600) { // 10 分钟上限:超时恢复按钮,避免永久卡在 running
+      clearInterval(t);
+      btn.classList.remove("running");
+      btn.textContent = "⬇ 下载";
+    }
   }, 1000);
 }
 
 // ===== 作者页 =====
+// 勾选状态管理(仅作者页卡片有 .card-check)
+document.addEventListener("change", e => {
+  const cb = e.target;
+  if (!cb.classList || !cb.classList.contains("card-check")) return;
+  const id = cb.dataset.castId || "";
+  if (id) {
+    if (cb.checked) userState.selected.add(id);
+    else userState.selected.delete(id);
+  }
+  updateSelBtn();
+});
+
+function updateSelBtn() {
+  const n = userState.selected.size;
+  const btn = $("dlSelBtn");
+  if (btn.dataset.running) return; // 下载中不切换
+  btn.style.display = n ? "" : "none";
+  btn.textContent = `⬇ 下载选中 (${n})`;
+}
+
+async function startUserBatch(casts, isAdult) {
+  const r = await fetch("/api/batch-download", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    // isAdult 由调用方规范化:勾选模式 "true"/"false",下载全部 "all"(两档拉取)
+    body: JSON.stringify({ casts, user_id: userState.userId, is_adult: isAdult })
+  });
+  const data = await r.json();
+  if (data.error) throw new Error(data.error);
+  return data.task_id;
+}
+
+function pollBatchTask(taskId, btn, label) {
+  let n = 0;
+  const t = setInterval(async () => {
+    n++;
+    try {
+      const r = await fetch("/api/tasks");
+      const tasks = await r.json();
+      const tsk = tasks[taskId];
+      if (!tsk) return;
+      if (tsk.status === "done") {
+        clearInterval(t);
+        btn.dataset.running = "";
+        btn.classList.remove("running");
+        btn.textContent = tsk.total ? `${label}✓ ${tsk.success}/${tsk.total}` : label;
+        showToast(tsk.msg || "下载完成！", tsk.failed ? "bad" : "ok");
+        restoreBatchBtns();
+      } else if (tsk.status === "failed") {
+        clearInterval(t);
+        btn.dataset.running = "";
+        btn.classList.remove("running");
+        btn.textContent = "✗ 失败";
+        showToast("批量下载失败: " + (tsk.msg || ""), "bad");
+        restoreBatchBtns();
+      } else if (tsk.total) {
+        btn.textContent = `${label} ${tsk.done}/${tsk.total}`;
+      }
+    } catch (e) {}
+    if (n > 7200) { // 2 小时上限:超时恢复按钮,避免永久卡在 running
+      clearInterval(t);
+      btn.dataset.running = "";
+      btn.classList.remove("running");
+      btn.textContent = btn.dataset.label || label;
+      restoreBatchBtns();
+    }
+  }, 1000);
+}
+
+function restoreBatchBtns() {
+  const all = $("dlAllBtn");
+  if (!all.dataset.running) { all.classList.remove("running"); all.textContent = "⬇ 下载全部"; }
+  updateSelBtn();
+}
+
+async function doUserBatch(casts, label, btn) {
+  // 两个批量按钮互斥,防止同一文件被两个任务并发写
+  const other = btn === $("dlAllBtn") ? $("dlSelBtn") : $("dlAllBtn");
+  if (btn.dataset.running || other.dataset.running) {
+    showToast("已有批量下载任务进行中", "bad");
+    return;
+  }
+  btn.dataset.running = "1";
+  btn.dataset.label = label;
+  btn.classList.add("running");
+  try {
+    // 下载全部(user_id 模式)传 "all" 拉取成人+非成人两档,与命令行版一致;勾选模式跟随当前开关
+    const isAdult = casts.length ? (state.isAdult ? "true" : "false") : "all";
+    const taskId = await startUserBatch(casts, isAdult);
+    pollBatchTask(taskId, btn, label);
+    showToast("已加入批量下载队列", "ok");
+  } catch (e) {
+    btn.dataset.running = "";
+    btn.classList.remove("running");
+    btn.textContent = label;
+    showToast("启动失败: " + e.message, "bad");
+  }
+}
+
+$("dlAllBtn").addEventListener("click", () => doUserBatch([], "下载全部", $("dlAllBtn")));
+$("dlSelBtn").addEventListener("click", () => {
+  if (!userState.selected.size) return;
+  const casts = userState.items.filter(c => userState.selected.has(castKey(c)));
+  doUserBatch(casts, "下载选中", $("dlSelBtn"));
+});
+
 function showUser(userId, userName, avatarUrl) {
   if (!userId) return;
   userState.mainScrollY = window.scrollY;
@@ -360,6 +503,13 @@ function showUser(userId, userName, avatarUrl) {
   userState.cursor = null;
   userState.items = [];
   userState.avatarUrl = avatarUrl || "";
+  // 重置勾选与批量按钮(进行中的任务保留进度与显示)
+  userState.selected = new Set();
+  if (!$("dlSelBtn").dataset.running) {
+    $("dlSelBtn").style.display = "none";
+    $("dlSelBtn").textContent = "⬇ 下载选中";
+  }
+  if (!$("dlAllBtn").dataset.running) { $("dlAllBtn").classList.remove("running"); $("dlAllBtn").textContent = "⬇ 下载全部"; }
   $("userName").textContent = userName;
   if (avatarUrl) {
     $("userAvatar").src = "/api/thumb?url=" + encodeURIComponent(avatarUrl);
@@ -408,7 +558,7 @@ async function loadUserCasts(reset = false) {
     }
     userState.items = reset ? list : userState.items.concat(list);
     userState.cursor = (data.next_cursor && data.next_cursor.trim()) ? data.next_cursor : null;
-    $("userGrid").innerHTML = userState.items.map(cardHTML).join("");
+    $("userGrid").innerHTML = userState.items.map(c => cardHTML(c, true)).join("");
     $("userEmpty").style.display = userState.items.length ? "none" : "block";
     $("userEndTip").classList.toggle("hidden", !!userState.cursor);
     // 首屏预加载
@@ -424,6 +574,8 @@ async function loadUserCasts(reset = false) {
     userState.loading = false;
     $("userLoader").style.display = "none";
     $("userBottomLoader").classList.remove("show");
+    // 还有下一页时显示"加载下一页"按钮
+    $("userMoreBtn").style.display = userState.cursor ? "block" : "none";
   }
 }
 
@@ -434,6 +586,13 @@ new IntersectionObserver(entries => {
     loadUserCasts(false);
   }
 }, { rootMargin: "800px" }).observe($("userSentinel"));
+
+// 作者页手动加载下一页(与无限滚动并存)
+$("userMoreBtn").addEventListener("click", () => {
+  if (userState.loading || !userState.cursor) return;
+  $("userBottomLoader").classList.add("show");
+  loadUserCasts(false);
+});
 
 // 返回按钮
 $("backBtn").addEventListener("click", hideUser);
@@ -474,6 +633,13 @@ new IntersectionObserver(entries => {
     loadCasts(false);
   }
 }, { rootMargin: "800px" }).observe(sentinel);
+
+// 手动加载下一页(与无限滚动并存)
+$("moreBtn").addEventListener("click", () => {
+  if (state.loading || !state.cursor) return;
+  $("bottomLoader").classList.add("show");
+  loadCasts(false);
+});
 
 // 回到顶部按钮
 const backTop = $("backTop");

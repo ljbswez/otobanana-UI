@@ -115,6 +115,8 @@
   .batch-btn:hover { border-color: var(--accent); color: var(--accent); }
   .batch-btn.primary { background: var(--accent); border-color: var(--accent); color: #1a0a12; font-weight: 600; }
   .batch-btn.primary:hover { filter: brightness(1.1); color: #1a0a12; }
+  #followBtn.followed { border-color: var(--ok); color: var(--ok); }
+  #followBtn:disabled { opacity: .6; cursor: wait; }
   .batch-btn.running { opacity: .7; cursor: wait; }
   .batch-btn:disabled { opacity: .5; cursor: not-allowed; }
   .card-check {
@@ -267,6 +269,7 @@
       <div class="noavatar" id="userAvatarFallback" style="display:none">👤</div>
       <span class="name" id="userName"></span>
       <div class="batch-btns">
+        <button class="batch-btn" id="followBtn">＋ 关注</button>
         <button class="batch-btn" id="dlSelBtn" style="display:none">⬇ 下载选中</button>
         <button class="batch-btn primary" id="dlAllBtn">⬇ 下载全部</button>
       </div>
@@ -811,6 +814,73 @@ function updateSelBtn() {
   btn.textContent = `⬇ 下载选中 (${n})`;
 }
 
+// 关注按钮:进入作者页时查询关注状态(用户详情接口),并同步头部信息
+async function refreshFollowState() {
+  const btn = $("followBtn");
+  btn.textContent = "＋ 关注";
+  btn.classList.remove("followed");
+  delete btn.dataset.followed;
+  if (!state.loggedIn || !userState.userId) return;
+  const uid = userState.userId;  // 捕获当前作者,防止切换后旧响应覆盖
+  try {
+    const r = await fetch("/api/user/" + encodeURIComponent(uid));
+    const data = await r.json();
+    if (data.error) {
+      const err = new Error(data.error);
+      err.status = r.status;
+      throw err;
+    }
+    if (uid !== userState.userId) return;  // 已切到别的作者,丢弃旧响应
+    // 用详情里的信息补全头部(名字/头像,比卡片传入的更准)
+    if (data.name) $("userName").textContent = data.name;
+    if (data.avatar_url) $("userAvatar").src = "/api/thumb?url=" + encodeURIComponent(data.avatar_url);
+    const followed = !!data.is_followed;
+    btn.textContent = followed ? "✓ 已关注" : "＋ 关注";
+    btn.classList.toggle("followed", followed);
+    btn.dataset.followed = followed ? "1" : "0";
+  } catch (e) {
+    if (e.status === 401) {  // 凭证失效:同步退出登录态
+      state.loggedIn = false; state.userId = "";
+      updateAuthUI();
+    }
+  }
+}
+
+$("followBtn").addEventListener("click", async () => {
+  if (!state.loggedIn) { showToast("请先登录", "bad"); openLogin(); return; }
+  const btn = $("followBtn");
+  if (btn.dataset.busy) return;
+  btn.dataset.busy = "1";
+  btn.disabled = true;
+  const follow = btn.dataset.followed !== "1";
+  try {
+    const r = await fetch("/api/user/" + encodeURIComponent(userState.userId) + "/follow",
+      { method: follow ? "POST" : "DELETE" });
+    const data = await r.json();
+    if (data.error) {
+      const err = new Error(data.error);
+      err.status = r.status;
+      throw err;
+    }
+    btn.dataset.followed = follow ? "1" : "0";
+    btn.textContent = follow ? "✓ 已关注" : "＋ 关注";
+    btn.classList.toggle("followed", follow);
+    showToast(follow ? "已关注该作者" : "已取消关注", "ok");
+  } catch (e) {
+    if (e.status === 401) {
+      state.loggedIn = false; state.userId = "";
+      updateAuthUI();
+      refreshFollowState();  // 复位关注按钮
+      showToast("登录已失效,请重新登录", "bad");
+    } else {
+      showToast("操作失败: " + e.message, "bad");
+    }
+  } finally {
+    btn.dataset.busy = "";
+    btn.disabled = false;
+  }
+});
+
 async function startUserBatch(casts, isAdult) {
   const r = await fetch("/api/batch-download", {
     method: "POST",
@@ -911,6 +981,7 @@ function showUser(userId, userName, avatarUrl) {
     $("dlSelBtn").textContent = "⬇ 下载选中";
   }
   if (!$("dlAllBtn").dataset.running) { $("dlAllBtn").classList.remove("running"); $("dlAllBtn").textContent = "⬇ 下载全部"; }
+  refreshFollowState();
   $("userName").textContent = userName;
   if (avatarUrl) {
     $("userAvatar").src = "/api/thumb?url=" + encodeURIComponent(avatarUrl);
@@ -1060,6 +1131,8 @@ async function logout() {
   if (state.tab === "timeline" || state.tab === "likes") {
     document.querySelector('.tab[data-tab="trend"]').click();
   }
+  // 在作者页时同步关注按钮为未登录状态
+  if ($("userView").style.display !== "none") refreshFollowState();
   showToast("已退出登录", "ok");
 }
 

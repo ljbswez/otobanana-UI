@@ -404,6 +404,33 @@ def _fetch_user_casts(user_id, is_adult, cursor):
     return data
 
 
+def _fetch_user(user_id):
+    """获取用户详情(含 is_followed 关注状态)。"""
+    _ensure_access_token()
+    url = f"{API_BASE}/api/users/{user_id}"
+    response = dl.SESSION.get(url, headers=dl.HEADERS, timeout=dl.TIMEOUT)
+    if _is_auth_failure(response) and _ensure_access_token():
+        # 可能是 access token 过期:刷新后重试一次
+        response = dl.SESSION.get(url, headers=dl.HEADERS, timeout=dl.TIMEOUT)
+    if _is_auth_failure(response):
+        raise AuthRequiredError("需要登录(凭证无效或已过期,请重新提取)")
+    response.raise_for_status()
+    return response.json()
+
+
+def _follow_user(user_id, follow):
+    """关注(follow=True)/取关(follow=False)作者。"""
+    _ensure_access_token()
+    url = f"{API_BASE}/api/users/{user_id}/follow"
+    response = dl.SESSION.request("POST" if follow else "DELETE", url, headers=dl.HEADERS, timeout=dl.TIMEOUT)
+    if _is_auth_failure(response) and _ensure_access_token():
+        response = dl.SESSION.request("POST" if follow else "DELETE", url, headers=dl.HEADERS, timeout=dl.TIMEOUT)
+    if _is_auth_failure(response):
+        raise AuthRequiredError("需要登录(凭证无效或已过期,请重新提取)")
+    response.raise_for_status()
+    return True
+
+
 def _start_download(cast, base_dir):
     task_id = f"{int(time.time() * 1000)}-{threading.get_ident()}"
     with _tasks_lock:
@@ -584,6 +611,13 @@ class Handler(BaseHTTPRequestHandler):
                 is_adult = (q.get("is_adult") or ["true"])[0]
                 cursor = (q.get("cursor") or [None])[0]
                 self._send_json(_fetch_user_casts(user_id, is_adult, cursor))
+            elif u.path.startswith("/api/user/"):
+                # /api/user/{user_id} 用户详情(含 is_followed 关注状态)
+                user_id = u.path[len("/api/user/"):]
+                if user_id and "/" not in user_id:
+                    self._send_json(_fetch_user(user_id))
+                else:
+                    self.send_error(404)
             else:
                 self.send_error(404)
         except AuthRequiredError as e:
@@ -608,8 +642,46 @@ class Handler(BaseHTTPRequestHandler):
             self._post_update_user()
         elif u.path == "/api/logout":
             self._post_logout()
+        elif u.path.startswith("/api/user/") and u.path.endswith("/follow"):
+            user_id = u.path[len("/api/user/"):-len("/follow")]
+            if user_id and "/" not in user_id:
+                self._post_follow(user_id)
+            else:
+                self.send_error(404)
         else:
             self.send_error(404)
+
+    def _post_follow(self, user_id):
+        try:
+            _follow_user(user_id, True)
+            self._send_json({"ok": True, "followed": True})
+        except AuthRequiredError as e:
+            self._send_json({"error": str(e)}, status=401)
+        except Exception as e:
+            print(f"[error] POST follow: {e}")
+            self._send_json({"error": "内部错误,详见服务端日志"}, status=500)
+
+    # ---------- DELETE(取关等) ----------
+    def do_DELETE(self):
+        if not self._check_origin():
+            self._send_json({"error": "跨站请求被拒绝"}, status=403)
+            return
+        u = urlparse(self.path)
+        try:
+            if u.path.startswith("/api/user/") and u.path.endswith("/follow"):
+                user_id = u.path[len("/api/user/"):-len("/follow")]
+                if user_id and "/" not in user_id:
+                    _follow_user(user_id, False)
+                    self._send_json({"ok": True, "followed": False})
+                else:
+                    self.send_error(404)
+            else:
+                self.send_error(404)
+        except AuthRequiredError as e:
+            self._send_json({"error": str(e)}, status=401)
+        except Exception as e:
+            print(f"[error] DELETE {self.path}: {e}")
+            self._send_json({"error": "内部错误,详见服务端日志"}, status=500)
 
     def _read_json_body(self, max_bytes=10 * 1024 * 1024):
         length = int(self.headers.get("Content-Length") or 0)

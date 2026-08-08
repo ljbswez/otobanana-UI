@@ -926,7 +926,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            # 封面/头像基本不变,允许浏览器缓存,减少切页重复下载
+            self.send_header("Cache-Control", "public, max-age=86400")
             self.end_headers()
             try:
                 self.wfile.write(data)
@@ -944,6 +945,8 @@ class Handler(BaseHTTPRequestHandler):
                 forwarded[h] = upstream.headers[h]
         for h, v in forwarded.items():
             self.send_header(h, v)
+        # 音频流不缓存(可能很大且会过期)
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
         self.end_headers()
         try:
             for chunk in upstream.iter_content(64 * 1024):

@@ -292,6 +292,7 @@
   <label class="adult-switch" id="adultWrap">
     <input type="checkbox" id="adult" checked> 显示成人内容
   </label>
+  <button class="batch-btn" id="refreshBtn" title="刷新当前页">↻</button>
   <button class="batch-btn" id="loginBtn">🔑 登录</button>
   <div class="status" id="status"></div>
 </header>
@@ -406,6 +407,8 @@
 const $ = id => document.getElementById(id);
 const state = { tab: "trend", isAdult: true, cursor: null, items: [], loading: false, loggedIn: false, userId: "" };
 const userState = { userId: null, cursor: null, items: [], loading: false, mainScrollY: 0, avatarUrl: "", selected: new Set() };
+const tabCache = {};  // tab -> {items, cursor, loaded}:切页复用缓存,不重复请求
+const loadingTabs = new Set();  // 每 tab 独立的加载标记,避免跨 tab 竞态
 
 function getUserId(cast) {
   const post = cast.post || {};
@@ -487,8 +490,9 @@ function cardHTML(c, showCheck = false) {
 }
 
 async function loadCasts(reset = false) {
-  if (state.loading) return;
-  state.loading = true;
+  const myTab = state.tab;
+  if (loadingTabs.has(myTab)) return;
+  loadingTabs.add(myTab);
   if (reset) { state.cursor = null; state.items = []; }
   $("loader").style.display = "block";
   $("empty").style.display = "none";
@@ -497,6 +501,7 @@ async function loadCasts(reset = false) {
     if (state.cursor) q.set("cursor", state.cursor);
     const r = await fetch("/api/casts?" + q);
     const data = await r.json();
+    if (myTab !== state.tab) return;  // 请求期间已切换 tab,丢弃旧响应
     if (data.error) {
       if (r.status === 401) showToast("需要登录:" + data.error, "bad");
       throw new Error(data.error);
@@ -510,6 +515,8 @@ async function loadCasts(reset = false) {
     }
     state.cursor = (data.next_cursor && data.next_cursor.trim()) ? data.next_cursor : null;
     render();
+    // 写入 tab 缓存:切换页面时直接复用,不重复请求
+    tabCache[state.tab] = { items: [...state.items], cursor: state.cursor, loaded: true };
     $("status").textContent = `共 ${state.items.length} 条` + (state.cursor ? "" : " · 已到末尾");
     // 已到末尾时显示结束提示
     $("endTip").classList.toggle("hidden", !!state.cursor);
@@ -520,13 +527,16 @@ async function loadCasts(reset = false) {
     }
     if (reset) state._autoLoads = 0;
   } catch (e) {
+    if (myTab !== state.tab) return;
     $("status").textContent = "加载失败: " + e.message;
   } finally {
-    state.loading = false;
-    $("loader").style.display = "none";
-    $("bottomLoader").classList.remove("show");
-    // 还有下一页时显示"加载下一页"按钮
-    $("moreBtn").style.display = state.cursor ? "block" : "none";
+    loadingTabs.delete(myTab);
+    if (myTab === state.tab) {
+      $("loader").style.display = "none";
+      $("bottomLoader").classList.remove("show");
+      // 还有下一页时显示"加载下一页"按钮
+      $("moreBtn").style.display = state.cursor ? "block" : "none";
+    }
   }
 }
 
@@ -1168,6 +1178,10 @@ $("followBtn").addEventListener("click", async () => {
     btn.dataset.followed = follow ? "1" : "0";
     btn.textContent = follow ? "✓ 已关注" : "＋ 关注";
     btn.classList.toggle("followed", follow);
+    if (!follow) {
+      // 同步移除"我的关注"页中的该作者分组
+      followeesState.groups = followeesState.groups.filter(g => g.user.id !== userState.userId);
+    }
     showToast(follow ? "已关注该作者" : "已取消关注", "ok");
   } catch (e) {
     if (e.status === 401) {
@@ -1273,10 +1287,13 @@ $("dlSelBtn").addEventListener("click", () => {
 function showUser(userId, userName, avatarUrl) {
   if (!userId) return;
   userState.mainScrollY = window.scrollY;
+  const sameUser = userState.userId === userId && userState.items.length > 0;  // 同一作者已有缓存
   userState.userId = userId;
-  userState.cursor = null;
-  userState.items = [];
   userState.avatarUrl = avatarUrl || "";
+  if (!sameUser) {
+    userState.cursor = null;
+    userState.items = [];
+  }
   // 重置勾选与批量按钮(进行中的任务保留进度与显示)
   userState.selected = new Set();
   if (!$("dlSelBtn").dataset.running) {
@@ -1299,7 +1316,13 @@ function showUser(userId, userName, avatarUrl) {
   $("followeesView").style.display = "none";
   $("userView").style.display = "";
   window.scrollTo({ top: 0 });
-  loadUserCasts(true);
+  if (sameUser) {
+    // 同一作者已有缓存:直接显示,不重复请求
+    $("userGrid").innerHTML = userState.items.map(c => cardHTML(c, true)).join("");
+    updateCardPlaying();
+  } else {
+    loadUserCasts(true);
+  }
 }
 
 function hideUser() {
@@ -1320,6 +1343,7 @@ function hideUser() {
 }
 
 async function loadUserCasts(reset = false) {
+  const myUserId = userState.userId;
   if (userState.loading) return;
   userState.loading = true;
   if (reset) { userState.cursor = null; userState.items = []; }
@@ -1330,6 +1354,7 @@ async function loadUserCasts(reset = false) {
     if (userState.cursor) q.set("cursor", userState.cursor);
     const r = await fetch(`/api/user/${userState.userId}/casts?${q}`);
     const data = await r.json();
+    if (myUserId !== userState.userId) return;  // 请求期间已切到其他作者,丢弃旧响应
     if (data.error) throw new Error(data.error);
     const list = data.data || [];
     // 作者页：没有封面的作品用作者头像作为 fallback
@@ -1349,10 +1374,16 @@ async function loadUserCasts(reset = false) {
     }
     if (reset) userState._autoLoads = 0;
   } catch (e) {
+    if (myUserId !== userState.userId) return;
     $("userEmpty").style.display = "block";
     $("userEmpty").textContent = "加载失败: " + e.message;
   } finally {
     userState.loading = false;
+    if (myUserId !== userState.userId) {
+      // 请求期间切到其他作者:自动为其补加载
+      loadUserCasts(true);
+      return;
+    }
     $("userLoader").style.display = "none";
     $("userBottomLoader").classList.remove("show");
     // 还有下一页时显示"加载下一页"按钮
@@ -1393,9 +1424,17 @@ document.querySelectorAll(".tab").forEach(btn => {
     document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
     btn.classList.add("active");
     state.tab = btn.dataset.tab;
-    // for_men 强制成人内容
+    // for_men 强制成人内容(口径变化时清缓存,与 adult change 一致)
     $("adultWrap").style.opacity = state.tab === "for_men" ? "0.4" : "1";
-    if (state.tab === "for_men") $("adult").checked = true;
+    if (state.tab === "for_men") {
+      if ($("adult").checked !== true) {
+        $("adult").checked = true;
+        Object.keys(tabCache).forEach(k => delete tabCache[k]);
+        userState.cursor = null;
+        userState.items = [];
+      }
+      state.isAdult = true;
+    }
     if ($("userView").style.display !== "none") hideUser();
     // 关注动态 / 我的关注 / 我的喜欢 需要登录
     if ((state.tab === "timeline" || state.tab === "followees" || state.tab === "likes") && !state.loggedIn) {
@@ -1406,18 +1445,52 @@ document.querySelectorAll(".tab").forEach(btn => {
     if (state.tab === "followees") {
       $("mainContent").style.display = "none";
       $("followeesView").style.display = "block";
-      loadFollowees(true);
+      // 关注列表已抓取过(含空列表)则直接显示缓存,不重复抓取(约 7 秒翻页请求)
+      if (followeesState.loadedAll) renderFollowees();
+      else loadFollowees(true);
       return;
     }
     $("followeesView").style.display = "none";
     $("mainContent").style.display = "block";
-    loadCasts(true);
+    // 已加载过的 tab 直接显示缓存,不发请求
+    const cache = tabCache[state.tab];
+    if (cache && cache.loaded) {
+      state.items = cache.items;
+      state.cursor = cache.cursor;
+      render();
+      $("status").textContent = `共 ${state.items.length} 条` + (state.cursor ? "" : " · 已到末尾");
+      $("endTip").classList.toggle("hidden", !!state.cursor);
+      $("moreBtn").style.display = state.cursor ? "block" : "none";
+    } else {
+      loadCasts(true);
+    }
   });
 });
 $("adult").addEventListener("change", () => {
   state.isAdult = $("adult").checked;
   if ($("userView").style.display !== "none") hideUser();
+  // 成人开关改变数据口径,全部 tab 缓存与作者页缓存失效
+  Object.keys(tabCache).forEach(k => delete tabCache[k]);
+  userState.cursor = null;
+  userState.items = [];
   loadCasts(true);
+});
+
+// 手动刷新当前页(缓存数据可能变旧)
+$("refreshBtn").addEventListener("click", () => {
+  if ($("userView").style.display !== "none") {
+    loadUserCasts(true);
+    showToast("正在刷新作者投稿...", "ok");
+    return;
+  }
+  if (state.tab === "followees") {
+    loadFollowees(true);
+    showToast("正在重新抓取关注列表...", "ok");
+    return;
+  }
+  delete tabCache[state.tab];
+  loadCasts(true);
+  showToast("正在刷新...", "ok");
 });
 
 // ===== 登录(OTOBANANA 谷歌登录凭证回填) =====
@@ -1552,7 +1625,7 @@ $("loginSubmit").addEventListener("click", async () => {
 // 无限滚动:哨兵进入视口(或不足一屏)时自动加载下一页
 const sentinel = $("sentinel");
 new IntersectionObserver(entries => {
-  if (entries[0].isIntersecting && !state.loading && state.cursor) {
+  if (entries[0].isIntersecting && !loadingTabs.has(state.tab) && state.cursor) {
     $("bottomLoader").classList.add("show");
     loadCasts(false);
   }
@@ -1560,7 +1633,7 @@ new IntersectionObserver(entries => {
 
 // 手动加载下一页(与无限滚动并存)
 $("moreBtn").addEventListener("click", () => {
-  if (state.loading || !state.cursor) return;
+  if (loadingTabs.has(state.tab) || !state.cursor) return;
   $("bottomLoader").classList.add("show");
   loadCasts(false);
 });

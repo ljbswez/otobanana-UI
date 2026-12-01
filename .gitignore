@@ -1,0 +1,40 @@
+# 本地登录凭证与运行日志（含敏感 Cookie/Token，切勿提交）
+otobanana_token.json
+session.dat
+session.dat.*
+*.dat
+server.log
+*.log
+
+# Python 缓存与虚拟环境
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# PyInstaller 构建产物与二进制（保留 OtobananaApp.spec 供开源构建）
+build/
+dist/
+*.exe
+*.apk
+*.spec
+!OtobananaApp.spec
+
+# 公网部署工具与临时日志（cloudflared.exe 约 50MB）
+deploy/cloudflared.exe
+deploy/tunnel*.log
+
+# Android 构建产物、本地路径与签名密钥/密码（切勿提交）
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/gradle.properties
+android/keystore/
+*.jks
+*.keystore
+
+# 本地编辑器 / AI 工具临时配置
+reasonix.toml
+.DS_Store
+Thumbs.db

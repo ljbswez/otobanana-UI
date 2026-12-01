@@ -1,0 +1,14 @@
+<div class="page-heading"><div class="heading-copy"><p class="eyebrow">音频资料库</p><h1 id="feedTitle"></h1><p class="heading-description" id="feedDescription"></p></div><button class="batch-btn" id="refreshFeed">↻ 刷新</button></div>
+<form id="discoverSearchForm" class="page-tools search-form" role="search" hidden>
+  <label for="discoverSearchMode">搜索方式</label><select id="discoverSearchMode" class="search-field"><option value="tag">标签</option><option value="title">作品名称</option></select>
+  <label for="discoverTagInput" id="discoverSearchLabel">标签</label><input id="discoverTagInput" class="search-field" type="search" maxlength="100" placeholder="输入标签，例如 #ASMR" aria-label="搜索全站标签">
+  <button type="submit" class="batch-btn">搜索全站</button>
+</form>
+<div class="page-tools">
+  <nav id="discoverTabs" class="tabs" aria-label="发现分类">
+    <a class="tab" data-nav href="/discover?tab=trend">趋势</a><a class="tab" data-nav href="/discover?tab=new">最新</a><a class="tab" data-nav href="/discover?tab=for_men">男性向</a>
+  </nav>
+  <label class="adult-switch"><input id="adult" type="checkbox">显示成人内容</label><label class="adult-switch"><input id="hideForWomen" type="checkbox">屏蔽女性向（男博主）</label><span id="feedStatus" class="muted"></span>
+</div>
+<div class="grid" id="grid"></div><p id="feedMessage" class="empty"></p>
+<button id="moreFeed" class="more" hidden>加载下一页</button><div id="feedSentinel"></div>

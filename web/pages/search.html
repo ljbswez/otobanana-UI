@@ -1,0 +1,14 @@
+<div class="page-heading"><div class="heading-copy"><p class="eyebrow">全站检索</p><h1>作品搜索</h1></div></div>
+<p id="searchModeNote" class="page-note"></p>
+<form id="tagSearchForm" class="page-tools search-form" role="search">
+  <label for="searchMode">搜索方式</label><select id="searchMode" class="search-field"><option value="tag">标签</option><option value="title">作品名称</option></select>
+  <label for="tagSearchInput" id="searchInputLabel">标签</label><input id="tagSearchInput" class="search-field" type="search" maxlength="100" placeholder="输入标签，例如 #ASMR" autocomplete="off">
+  <button class="batch-btn primary" type="submit">搜索全站</button>
+  <label class="adult-switch"><input id="tagAdult" type="checkbox">显示成人内容</label>
+  <label class="adult-switch"><input id="tagHideForWomen" type="checkbox">屏蔽女性向（男博主）</label>
+</form>
+<div class="page-tools"><span id="searchTagTitle"></span><span id="searchCount" class="muted"></span><button class="batch-btn" id="refreshSearch" hidden>刷新结果</button></div>
+<p id="searchMessage" class="page-note" role="status"></p>
+<a id="searchLogin" data-nav hidden>前往账号设置登录</a>
+<div class="grid" id="searchGrid"></div>
+<button class="more" id="moreSearch" hidden>加载更多</button>

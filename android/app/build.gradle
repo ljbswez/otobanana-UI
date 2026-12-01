@@ -1,0 +1,74 @@
+plugins {
+    id 'com.android.application'
+    id 'com.chaquo.python'
+}
+
+android {
+    namespace 'com.otobanana.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.otobanana.app"
+        minSdk 24
+        targetSdk 34
+        versionCode 8
+        versionName "2.1.5"
+        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+    }
+
+    signingConfigs {
+        release {
+            storeFile file(RELEASE_STORE_FILE)
+            storePassword RELEASE_STORE_PASSWORD
+            keyAlias RELEASE_KEY_ALIAS
+            keyPassword RELEASE_KEY_PASSWORD
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies { implementation 'androidx.browser:browser:1.8.0' }
+
+// Copy only runtime sources: never package credentials, build output or keystores.
+tasks.register('prepareEmbeddedRuntime', Sync) {
+    from('../..') {
+        include 'main.py', 'preview.py', 'credential_store.py', 'android_runtime.py', 'android_oauth.py'
+    }
+    into layout.buildDirectory.dir('embedded/python')
+}
+tasks.register('prepareWebAssets', Sync) {
+    from('../..') { include 'index.html', 'web/**' }
+    into layout.buildDirectory.dir('embedded/assets/site')
+}
+android.sourceSets.main.assets.srcDir layout.buildDirectory.dir('embedded/assets')
+chaquopy {
+    sourceSets.main.srcDir layout.buildDirectory.dir('embedded/python')
+    defaultConfig {
+        version = '3.10'
+        buildPython 'py', '-3.10'
+        pip { install 'requests==2.32.5' }
+    }
+}
+tasks.named('preBuild').configure {
+    dependsOn 'prepareEmbeddedRuntime', 'prepareWebAssets'
+}
+tasks.configureEach {
+    if (name.startsWith('generate') && name.endsWith('PythonRequirements')) {
+        dependsOn 'prepareEmbeddedRuntime'
+    }
+    if (name.startsWith('merge') && name.endsWith('PythonSources')) {
+        dependsOn 'prepareEmbeddedRuntime'
+    }
+}

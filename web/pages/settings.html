@@ -1,0 +1,72 @@
+﻿<div class="modal-box settings-panel account-panel">
+  <p class="eyebrow">账号与设备</p>
+  <h3>连接 OTOBANANA</h3>
+  <div id="accountState" class="account-state" role="status">
+    <span class="account-dot" aria-hidden="true"></span>
+    <div>
+      <strong id="accountStateTitle">正在检查账号</strong>
+      <p id="loginStatusText"></p>
+    </div>
+  </div>
+  <p id="loginMsg" class="modal-msg" role="status"></p>
+
+  <div id="desktopConnect">
+    <div class="modal-row">
+      <button class="primary" id="windowLoginBtn">🔑 打开登录窗口</button>
+      <button id="logoutBtn" hidden>退出当前账号</button>
+    </div>
+    <p class="login-note">点击弹出独立登录窗口，完成登录后自动加密保存并关闭（无需安装浏览器扩展）。</p>
+  </div>
+
+  <div id="androidConnect" hidden>
+    <div class="modal-row">
+      <button class="primary" id="scanPairing">扫描电脑登录二维码</button>
+      <button id="importCredentialFile">选择登录文件</button>
+    </div>
+    <p class="login-note">电脑连接账号后，点击下方“让手机登录”。首次配对需在同一局域网，之后手机可独立使用。</p>
+  </div>
+
+  <div id="pairingPanel" class="pairing-panel" hidden>
+    <div class="pairing-heading"><h4>让手机登录</h4><span>加密配对</span></div>
+    <p class="login-note">用手机 App 扫码，核对配对码后在电脑确认（2 分钟内一次有效）。</p>
+    <div class="modal-row">
+      <select id="pairAddress" class="search-field" aria-label="电脑局域网地址"></select>
+      <button id="showPairing">生成登录二维码</button>
+    </div>
+    <div id="pairQrWrap" class="pairing-qr" hidden>
+      <img id="pairQr" width="248" height="248" alt="两分钟内有效的一次性登录二维码">
+    </div>
+    <p id="pairingStatus" class="login-note" role="status"></p>
+    <strong id="pairingCode" class="pairing-code" hidden></strong>
+    <div class="modal-row">
+      <button class="primary" id="approvePairing" hidden>确认这是我的手机</button>
+      <button id="cancelPairing" hidden>取消配对</button>
+    </div>
+  </div>
+
+  <details id="extensionLogin">
+    <summary>其他方式：Chrome 扩展同步（适合 Google 快捷登录）</summary>
+    <p class="login-note" id="extensionInstructions">首次使用或升级后：在 <b>chrome://extensions</b> 打开开发者模式，加载/刷新 <b>chrome-extension</b> 文件夹。</p>
+    <div class="modal-row">
+      <button id="openSiteLogin">打开网页登录</button>
+      <button id="syncLogin">同步 Chrome 登录</button>
+      <button id="copyExtensionPath">复制扩展文件夹路径</button>
+    </div>
+  </details>
+
+  <details id="manualLogin">
+    <summary>高级方式：手动粘贴 Cookie / cURL 导入</summary>
+    <ol>
+      <li>在浏览器登录 <code>https://otobanana.com/login</code>，按 <code>F12</code> 打开开发者工具。</li>
+      <li>切到 <b>Network（网络）</b>，右键任意 <code>otobanana.com/api/</code> 请求选择 <b>Copy as cURL</b>，直接粘贴到下方（也支持 <code>Cookie</code> 头或 <code>REFRESH_TOKEN=...</code>）。</li>
+    </ol>
+    <textarea id="loginToken" rows="3" placeholder="直接粘贴 Copy as cURL、Cookie 请求头，或 REFRESH_TOKEN=... / ACCESS_TOKEN=..." spellcheck="false" autocomplete="off"></textarea>
+    <div class="modal-row">
+      <button id="loginSubmit">验证并导入</button>
+    </div>
+    <input id="loginUserId" placeholder="选填：主页 UUID（通常自动获取，无需填写）">
+    <div class="modal-row">
+      <button id="saveUserBtn" style="display:none">保存主页 UUID</button>
+    </div>
+  </details>
+</div>

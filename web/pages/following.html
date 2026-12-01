@@ -1,0 +1,14 @@
+<div class="page-heading"><div class="heading-copy"><p class="eyebrow">我的资料库</p><h1>我的关注</h1></div><button class="batch-btn" id="refreshFollowing">↻ 刷新</button></div>
+<p class="page-note">每位作者的作品可左右滑动，也可点击左右按钮浏览；到最右侧后继续向右加载更早投稿。顶部刷新用于重新获取最新作品。</p>
+<div class="page-tools"><button class="batch-btn" id="authorDirectoryToggle" aria-controls="authorDirectory" aria-expanded="true">作者目录</button><label class="adult-switch"><input id="adult" type="checkbox">显示成人内容</label><label class="adult-switch"><input id="hideForWomen" type="checkbox">屏蔽女性向（男博主）</label><span id="followingCount" class="muted"></span></div>
+<div class="following-layout" id="followingLayout">
+  <aside class="author-directory" id="authorDirectory" aria-label="关注作者目录">
+    <h2>快速检索作者</h2>
+    <input id="authorSearch" class="search-field" placeholder="输入作者名或 ID" aria-label="搜索作者" autocomplete="off">
+    <nav id="authorDirectoryList" aria-label="作者快速定位"></nav>
+    <p class="muted" id="authorDirectoryStatus" role="status"></p>
+  </aside>
+  <div class="following-content"><div class="following-grid" id="followingGrid"></div><p class="empty" id="followingMessage"></p>
+    <button class="more" id="moreFollowing" hidden>加载更多作者</button><div id="followingSentinel"></div>
+  </div>
+</div>

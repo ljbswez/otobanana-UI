@@ -1,0 +1,15 @@
+<button id="queueFab" title="播放列表" aria-controls="queuePanel" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14v-3a8 8 0 0 1 16 0v3M4 12h3v8H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 1-2Zm16 0h-3v8h2a2 2 0 0 0 2-2v-4a2 2 0 0 0-1-2Z"/></svg><span>播放列表</span><span class="queue-wave" aria-hidden="true"><i></i><i></i><i></i></span><span id="queueCount">0</span></button>
+<div id="queuePanel" style="display:none" role="region" aria-label="播放列表">
+  <div class="qhead">
+    <span class="qtitle">播放列表 <span id="queueCount2">0</span><small>你的声音，随时继续</small></span>
+    <div class="qhead-actions">
+      <label class="qvol-label"><span class="sr-only">播放音量</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4Zm13-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></svg><input type="range" id="queueVolume" min="0" max="1" step="0.05" value="1" aria-label="播放音量"></label>
+      <button id="queueClear" title="清空列表" aria-label="清空播放列表"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></button>
+      <button id="queueCollapse" title="收起" aria-label="收起播放列表"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+    </div>
+  </div>
+  <div id="queueList"></div>
+  <div id="queueEmpty" class="qempty" style="display:none"><strong>把喜欢的声音放在一起</strong><span>点击作品上的“播放”或“加入列表”，开始聆听。</span></div>
+</div>
+
+

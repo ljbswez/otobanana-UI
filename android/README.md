@@ -1,0 +1,73 @@
+# Android 独立应用
+
+APK 内置 Python 3.10、requests、本地 HTTP 服务和完整网页界面。浏览、播放与下载都在手机上执行，不需要电脑服务或公网隧道。支持 Android 7.0/API 24 以上的 **64 位 ARM 手机**，另包含 x86_64 模拟器运行库；访问原站仍需网络。
+
+## 安装与使用
+
+1. 将项目 `dist/Otobanana-Android.apk`（签名 release 包副本）或 `app-release.apk` 传到手机，允许对应文件管理器安装应用，然后安装。升级使用原有签名；不要为解决签名问题直接卸载，卸载会删除应用内下载和登录状态。
+2. 首次启动允许通知，便于查看本地下载服务。界面连接手机自己的 `127.0.0.1`，不会要求填写电脑地址。
+3. 在“账号设置”按“从电脑浏览器导入登录”说明登录并传入凭证文件。Android 不支持电脑的 Chrome 扩展同步。
+4. 按作品逐个下载，保存结构为 `AAA_water/作者名/作品标题.ext`。下载继续使用文件锁、目录去重、`.part` 续传和真实文件校验。
+5. 点击应用顶部菜单的“导出已下载作品”，选择手机文件夹。应用按作者复制已经完成的文件，重新读取并比对 SHA-256；相同内容跳过，同名不同内容添加摘要后缀，不覆盖已有作品。导出失败保留原文件，可重试。`.part` 不导出。
+
+## 从电脑浏览器导入
+
+Android App 无法读取 Edge 的 Cookie，且 Edge Android 会拦截书签脚本。使用电脑浏览器导出凭证文件，再通过 USB 传到手机：
+
+1. 在电脑 Chrome 或 Edge 登录 OTOBANANA，打开 `https://otobanana.com` 页面。
+2. 打开开发者工具 Console（Chrome/Edge 按 F12），把 `android/export_credentials.js` 内容粘贴到控制台并运行。若提示启用粘贴，按控制台要求输入 `allow pasting`。浏览器会下载 `otobanana-login.txt`。
+3. 通过 USB 将文件复制到手机的 Download 文件夹。
+4. App 账号设置中展开“从电脑浏览器导入登录”，点“选择凭证文件”，选中该 TXT，再点“手动导入”。App 使用 Android Keystore 加密保存。
+5. 确认登录成功后，删除电脑和手机上的临时 TXT。凭证等同密码，不要通过聊天、邮件或网盘传输。
+
+重新登录后若续期失败，重新导出并导入文件。桌面端继续使用 Chrome 扩展同步。
+
+浏览器已有原站登录会话时，可能无需再次输入密码就请求打开 OTOBANANA；这本身不代表失败。只有校验回调、兑换令牌并保存成功才会显示已登录。没有授权码的提前回调不会消耗待完成登录；账号设置会显示具体失败阶段及 HTTP 状态，诊断记录不包含授权码、令牌或原始异常内容。
+
+2.1.2 将授权请求的客户端、回调地址和 PKCE 摘要绑定到加密的待完成记录，兑换前检查一致性；授权码遇到网络异常时不会自动重发。兑换失败会显示经过白名单筛选的标准错误类型，如 `invalid_grant` 或 `invalid_client`，不会显示认证服务器的原始描述。`invalid_grant` 不能单独证明原因：授权码过期、已被兑换或原站网页抢先处理回调均需继续区分；使用原站网页回调的兼容性问题仍需要实机验证，不能仅凭离线测试认定登录完成。
+
+## 文件与后台行为
+
+默认下载目录为应用专属外部目录：
+
+```text
+Android/data/com.otobanana.app/files/AAA_water/
+```
+
+外部目录不可用时使用应用内部目录。Android 可能限制文件管理器直接访问，所以使用应用的导出入口。**卸载应用会删除应用专属文件；需要长期保留的作品请先导出。** 导出目录中的既有文件用于导出去重；下载前去重仍以应用内音频库为准。
+
+服务通过前台通知运行，切换页面、锁屏或返回桌面不会主动停止下载。系统省电策略、强行停止、重启或服务时限仍可能中断。任务列表保存在内存中，进程结束后不会自动重建队列；重新提交下载会跳过完整文件并尝试续传 `.part`。本版不保证后台播放持续运行。
+
+## 构建
+
+需要 JDK 17、Gradle 8.5、Python 3.10（Windows `py -3.10`）及 Android SDK 34/build-tools 34.0.0。首次构建需要网络下载 Chaquopy 和 Python 依赖，无需安装 NDK。
+
+```powershell
+$env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-17.0.20.8-hotspot'
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+& 'F:\gradle\gradle-8.5\bin\gradle.bat' -p android assembleDebug assembleRelease
+```
+
+产物：`android/app/build/outputs/apk/debug/app-debug.apk` 和 `release/app-release.apk`。release 使用 `android/gradle.properties` 与 `android/keystore/` 中的现有签名配置；请妥善备份，勿提交密码或密钥。debug 与 release 签名不同，不能相互覆盖安装。
+
+构建任务仅复制 `main.py`、`preview.py`、`credential_store.py`、`android_runtime.py`、`android_oauth.py` 及 `index.html`、`web/`，不会打包电脑凭证或下载目录。修改页面或 Python 后必须重新构建 APK。
+
+## 安全与验证
+
+Python 仅绑定回环地址，每次服务启动生成随机 HttpOnly 会话 Cookie；所有页面和 API 均需认证，Chrome 登录桥在 Android 禁用。明文网络仅允许回环域名，原站链接交给系统浏览器。凭证使用 Android Keystore AES-GCM 加密，禁止系统备份。
+
+```powershell
+python -m unittest test_android_oauth test_android_runtime test_downloads test_auth_bridge test_web_routes test_tag_search
+adb devices -l
+adb install -r android/app/build/outputs/apk/release/app-release.apk
+```
+
+实机检查：首次启动与重启、手动登录、作品播放、单曲和批量下载、重复文件跳过、锁屏后任务状态、选择文件夹导出及导出失败重试。离线 Python 测试不替代设备上的 Keystore、WebView 和文件授权测试。
+
+### 回调路由验证（开发）
+
+```powershell
+.\tests\android_callback_routes.ps1 -Adb F:\adb_tools\adb.exe -DeviceId <设备序列号>
+```
+
+脚本只查询 Android Intent 解析，不打开网页或发起授权。覆盖 App 回调参数顺序、取消授权、原站回调、普通网页、错误域名和路径。Manifest 使用 API 19 起的 SSP 模式匹配授权标识；`port=0` 是阻止 authority 兜底匹配的保留值，不是实际网络端口。修改规则后必须运行设备路由验证，避免误接管原站登录。

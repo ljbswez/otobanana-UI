@@ -1,0 +1,7 @@
+# 核心网络与下载依赖（CLI / 本地 Web 服务必需）
+requests>=2.31.0
+
+# Windows 桌面端增强依赖（内置 WebView2 登录窗口 + 局域网二维码配对）
+pywebview>=5.0.0; sys_platform == "win32"
+cryptography>=42.0.0
+qrcode>=7.4.0

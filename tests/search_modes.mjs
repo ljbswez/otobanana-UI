@@ -112,6 +112,29 @@ test("description-only candidate pages offer continued paging without declaring 
   await h.mount("/search?mode=title&q=Rain");
   assert(h.node("searchMessage").textContent.includes("继续加载")); assert.equal(h.node("moreSearch").hidden, false);
 });
+
+test("expired search pagination refreshes once and replaces cached items and cursors", async () => {
+  for (const path of ["/search?mode=title&q=Rain", "/search?tag=Rain"]) {
+    const h = await harness(); let fresh = 0;
+    h.request(async url => {
+      if (new URL(url, "http://localhost").searchParams.has("cursor")) {
+        throw Object.assign(new Error("Expired"), { status: 410, code: "recommendation_expired" });
+      }
+      fresh++;
+      return { data: [cast(String(fresh), fresh === 1 ? "old Rain" : "fresh Rain")], next_cursor: fresh === 1 ? "old" : "fresh" };
+    });
+    const page = await h.mount(path);
+    await page.fire("moreSearch");
+    assert.equal(h.calls.length, 3);
+    assert.match(h.node("searchGrid").innerHTML, /fresh Rain/);
+    assert.doesNotMatch(h.node("searchGrid").innerHTML, /old Rain/);
+    const model = [...h.store.cache.values()][0];
+    assert.equal(model.cursor, "fresh");
+    assert.equal(model.pages.size, 1);
+    assert.equal(model.pages.has(null), true);
+    assert.equal(new URL(h.calls.at(-1), "http://localhost").searchParams.has("cursor"), false);
+  }
+});
 test("auth return includes title mode and stale requests cannot replace a newer search", async () => {
   const h = await harness();
   h.request(async () => { const error = new Error("Login"); error.status = 401; throw error; });

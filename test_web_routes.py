@@ -96,6 +96,17 @@ class PageTests(unittest.TestCase):
             self.assertEqual(error.exception.code, 404)
             self.assertEqual(json.load(error.exception)["code"], "tag_not_found")
 
+    def test_expired_recommendation_is_not_wrapped_as_a_generic_502(self):
+        for path, target in [("/api/casts?cursor=old", "_fetch_list"),
+                             ("/api/search/tags?name=ASMR&cursor=old", "_fetch_tag_search"),
+                             ("/api/search/titles?name=ASMR&cursor=old", "_fetch_title_search")]:
+            with self.subTest(path=path), patch.object(preview, target, side_effect=preview.TagSearchError(
+                    "推荐列表已过期，请刷新列表", 410, "recommendation_expired")):
+                with self.assertRaises(HTTPError) as error:
+                    self.get(path)
+                self.assertEqual(error.exception.code, 410)
+                self.assertEqual(json.load(error.exception)["code"], "recommendation_expired")
+
 
 if __name__ == "__main__":
     unittest.main()

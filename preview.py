@@ -44,7 +44,7 @@ _HERE = _resource_dir()
 
 # 只公开明确列出的前端资源,不将项目目录作为静态文件服务器。
 _WEB_FILES = {
-    "app.js", "core.js", "cards.js", "feed.js", "likes.js", "player.js", "player.html",
+    "app.js", "core.js", "cards.js", "feed.js", "likes.js", "player.js", "player.html", "pagination.js",
     "tasks.js", "extension-sync.js", "following-data.js", "tags.js", "styles.css", "layout.css",
     "pages/feed.html", "pages/author.html", "pages/following.html",
     "pages/downloads.html", "pages/settings.html", "pages/discover.js",
@@ -967,6 +967,19 @@ def _diagnose():
     return out
 
 
+def _voiceposts_get(params):
+    response = _bff_request("GET", "/api/voiceposts", params=params)
+    if response.status_code == 410 and params.get("cursor"):
+        try:
+            body = response.json()
+            detail = body.get("data") if isinstance(body, dict) else None
+        except ValueError:
+            detail = None
+        if isinstance(detail, dict) and detail.get("code") == "recommendation_expired":
+            raise TagSearchError("推荐列表已过期，请刷新列表", 410, "recommendation_expired")
+    return response
+
+
 def _fetch_list(tab, is_adult, cursor, hide_for_women=False):
     global _session_expired
     if tab not in ENDPOINTS:
@@ -979,7 +992,7 @@ def _fetch_list(tab, is_adult, cursor, hide_for_women=False):
         params["gender"] = "female"
     if cursor:
         params["cursor"] = cursor
-    response = _bff_request("GET", path, params=params)
+    response = _voiceposts_get(params) if path == "/api/voiceposts" else _bff_request("GET", path, params=params)
     if _is_auth_failure(response):
         if tab in ("timeline", "likes"):
             with _auth_lock:
@@ -1009,7 +1022,7 @@ _tag_cache_lock = threading.Lock()
 
 def _tag_search_get(path, params):
     """只访问固定 API 路径,查询参数单独编码,不跟随重定向。"""
-    response = _bff_request("GET", path, params=params)
+    response = _voiceposts_get(params) if path == "/api/voiceposts" else _bff_request("GET", path, params=params)
     if _is_auth_failure(response):
         raise AuthRequiredError("标签搜索需要登录，请在账号设置重新登录")
     if response.status_code != 200:

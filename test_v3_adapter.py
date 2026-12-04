@@ -90,6 +90,32 @@ class V3AdapterTests(unittest.TestCase):
         self.assertEqual(get.call_args.args[0], "https://otobanana.com/api/me/liked-posts")
         self.assertEqual(get.call_args.kwargs["params"], {"postType": "voice"})
 
+    def test_expired_recommendation_has_a_recoverable_error_code(self):
+        expired = make_resp({"data": {"code": "recommendation_expired"}}, status=410)
+        calls = [
+            lambda: preview._fetch_list("trend", "true", "expired"),
+            lambda: preview._fetch_list("for_men", "true", "expired", hide_for_women=True),
+            lambda: preview._fetch_tag_search("ASMR", cursor="expired"),
+            lambda: preview._fetch_title_search("ASMR", cursor="expired"),
+        ]
+        for call in calls:
+            with self.subTest(call=call), patch.object(preview.dl.SESSION, "get", return_value=expired) as get:
+                with self.assertRaises(preview.TagSearchError) as error:
+                    call()
+                self.assertEqual(error.exception.status, 410)
+                self.assertEqual(error.exception.code, "recommendation_expired")
+                get.assert_called_once()
+        self.assertFalse(preview._session_expired)
+        self.assertEqual(preview._credential["access_token"], "at-initial")
+
+    def test_other_gone_responses_do_not_trigger_recommendation_recovery(self):
+        for body in [{"data": {"code": "post_deleted"}}, [], {"data": "invalid"}]:
+            with self.subTest(body=body), patch.object(preview.dl.SESSION, "get", return_value=make_resp(body, status=410)):
+                self.assertEqual(preview._voiceposts_get({"cursor": "old"}).status_code, 410)
+        expired = make_resp({"data": {"code": "recommendation_expired"}}, status=410)
+        with patch.object(preview.dl.SESSION, "get", return_value=expired):
+            self.assertEqual(preview._voiceposts_get({}).status_code, 410)
+
     def test_bff_request_persists_refreshed_set_cookie_and_clears_session_jar(self):
         preview.dl.SESSION.cookies.set("leaked", "val", domain="otobanana.com")
         resp = make_resp(

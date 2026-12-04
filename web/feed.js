@@ -3,6 +3,7 @@ import { normalizeTag, tagURL, titleURL } from "./tags.js";
 import { cardHTML, normalize } from "./cards.js";
 import { likeId, knownUnliked, likeSnapshot, receiveLikes } from "./likes.js";
 import { updateCardPlaying } from "./player.js";
+import { requestPage } from "./pagination.js";
 export async function mountFeed(ctx, kind, title) {
   await ctx.template("feed");
   if (!ctx.active()) return;
@@ -50,7 +51,9 @@ export async function mountFeed(ctx, kind, title) {
       if (store.hideForWomen) q.set("hide_for_women", "true");
       if (!reset && model.cursor) q.set("cursor", model.cursor);
       const snapshot = likeSnapshot();
-      const data = await ctx.api("/api/casts?" + q);
+      const page = await requestPage(ctx, "/api/casts", q);
+      const data = page.data;
+      reset = reset || page.reset;
       if (!ctx.active()) return;
       const items = receiveLikes((data.data || []).map(normalize).filter(c => c?.audio_url)
         .map(c => tab === "likes" ? { ...c, is_liked: true } : c), snapshot)

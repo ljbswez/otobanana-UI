@@ -6,6 +6,8 @@
 
 ## 主要功能
 
+2.3.1 修复了热门推荐翻页游标过期后持续出现 HTTP 410 的问题：发现页及搜索页会自动重新获取第一页并更新分页状态。详见 [修复说明](HOTFIX.md)。
+
 - **新版原站全量适配**：完整对接 OTOBANANA 新版接口，支持直链 MP3（`fallbackAudioUrl`）流式播放（`Range` 拖动）与断点续传下载，签名链接 403 过期时自动刷新重试。
 - **深色暖金界面（零构建纯前端）**：`index.html` + `web/` 原生 ES Module，无需 Node/npm 构建；支持分组导航、响应式手机抽屉菜单与多路音频播放列表（站内切页保持播放不中断）。
 - **多维度浏览与检索**：
@@ -105,6 +107,7 @@ python -m unittest test_auth_bridge test_downloads test_tag_search test_web_rout
 
 # 前端状态单元测试（需 Node.js）
 node --experimental-vm-modules --test --test-isolation=none tests/likes_state.mjs tests/search_modes.mjs
+node --experimental-vm-modules --test --test-isolation=none tests/pagination.test.mjs tests/feed_pagination.test.mjs
 node --test tests/following_data.test.mjs tests/tags.test.mjs
 ```
 

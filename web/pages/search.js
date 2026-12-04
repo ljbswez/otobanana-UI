@@ -3,6 +3,7 @@ import { cardHTML, normalize } from "../cards.js";
 import { likeSnapshot, receiveLikes } from "../likes.js";
 import { normalizeTag, tagURL, titleURL } from "../tags.js";
 import { updateCardPlaying } from "../player.js";
+import { requestPage } from "../pagination.js";
 
 export async function mount(ctx) {
   await ctx.template("search"); if (!ctx.active()) return;
@@ -35,13 +36,16 @@ export async function mount(ctx) {
     if (loading || !name) return;
     loading = true; failed = false; $("moreSearch").disabled = true; $("refreshSearch").disabled = true; $("tagHideForWomen").disabled = true;
     $("searchMessage").textContent = titleMode ? "正在按作品名称搜索…" : "正在搜索全站标签作品…"; $("searchMessage").classList.remove("error"); $("searchLogin").hidden = true;
-    const requested = reset ? null : model.cursor;
+    let requested = reset ? null : model.cursor;
     try {
       const q = new URLSearchParams({ name, is_adult: String(adult) });
       if (store.hideForWomen) q.set("hide_for_women", "true");
       if (requested) q.set("cursor", requested);
       const snapshot = likeSnapshot();
-      const data = await ctx.api(`/api/search/${titleMode ? "titles" : "tags"}?` + q); if (!ctx.active()) return;
+      const page = await requestPage(ctx, `/api/search/${titleMode ? "titles" : "tags"}`, q); if (!ctx.active()) return;
+      const data = page.data;
+      reset = reset || page.reset;
+      if (reset) requested = null;
       const unique = new Map((reset ? [] : model.items).map(c => [castKey(c), c]));
       receiveLikes((data.data || []).map(normalize).filter(c => c?.audio_url), snapshot).forEach(c => unique.set(castKey(c), c));
       const pages = reset ? new Set() : new Set(model.pages); pages.add(requested);

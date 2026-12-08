@@ -97,7 +97,8 @@ public class MainActivity extends Activity {
     private void beginScanNow() {
         if (loginBusy) return;
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-        new IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+        new IntentIntegrator(this).setCaptureActivity(PortraitCaptureActivity.class)
+                .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
                 .setPrompt("Scan the computer login QR code")
                 .setBeepEnabled(false).setOrientationLocked(true).initiateScan();
     }
@@ -165,7 +166,8 @@ public class MainActivity extends Activity {
         else if ("pair-login".equals(target.getHost())) {
             if (loginBusy) return true;
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-            new IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+            new IntentIntegrator(this).setCaptureActivity(PortraitCaptureActivity.class)
+                    .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
                     .setPrompt("扫描电脑账号设置中的登录二维码")
                     .setBeepEnabled(false).setOrientationLocked(true).initiateScan();
         }
@@ -230,7 +232,7 @@ public class MainActivity extends Activity {
         if (loginBusy) return;
         final PairingClient client;
         try { client = new PairingClient(qr); }
-        catch (Exception ignored) { Toast.makeText(this, "请扫描本工具生成的登录二维码", Toast.LENGTH_LONG).show(); return; }
+        catch (Exception ignored) { Toast.makeText(this, "二维码格式不正确，请扫描电脑账号设置中的二维码", Toast.LENGTH_LONG).show(); return; }
         loginBusy = true;
         final AtomicBoolean cancelled = new AtomicBoolean(false);
         pairingCancelled = cancelled;
@@ -243,6 +245,7 @@ public class MainActivity extends Activity {
         dialog.show();
         new Thread(() -> {
             boolean ok = false;
+            String failure = "配对未完成，请确认电脑二维码仍在有效期内";
             try {
                 JSONObject credentials = client.receive(Build.MODEL, cancelled, message -> runOnUiThread(() -> {
                     if (!isDestroyed() && dialog.isShowing()) dialog.setMessage(message);
@@ -251,14 +254,27 @@ public class MainActivity extends Activity {
                     ok = acceptCredentials(credentials.toString());
                     if (ok) client.complete(Build.MODEL);
                 }
-            } catch (Exception ignored) { /* Never log QR URLs, tokens or raw network exceptions. */ }
+            } catch (Exception error) {
+                failure = pairingFailureMessage(error);
+            }
             final boolean connected = ok;
+            final String resultMessage = failure;
             runOnUiThread(() -> {
                 if (!isDestroyed()) dialog.dismiss();
                 pairingCancelled = null;
-                notifyAccount(connected, connected ? "账号已连接，手机可独立使用" : cancelled.get() ? "配对已取消" : "配对未完成，请确认同一局域网、电脑确认及网络连接后重试");
+                notifyAccount(connected, connected ? "账号已连接，手机可独立使用" : cancelled.get() ? "配对已取消" : resultMessage);
             });
         }, "account-pairing").start();
+    }
+
+    private String pairingFailureMessage(Exception error) {
+        String type = error.getClass().getSimpleName();
+        if (type.contains("SSL") || type.contains("Certificate")) return "电脑证书校验失败，请重新生成二维码后再扫";
+        if (type.contains("Timeout")) return "连接电脑超时，请确认手机和电脑在同一 Wi-Fi";
+        if (type.contains("Connect") || type.contains("UnknownHost") || type.contains("NoRoute")) return "无法连接电脑，请确认局域网地址和防火墙允许配对";
+        if (type.contains("Interrupted")) return "配对已取消";
+        if (type.contains("IOException")) return "电脑配对服务拒绝了请求，请重新生成二维码并在电脑确认配对码";
+        return "二维码配对失败，请重新生成二维码后重试";
     }
 
     @Override protected void onNewIntent(Intent intent) {

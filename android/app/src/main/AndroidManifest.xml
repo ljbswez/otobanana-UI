@@ -57,6 +57,10 @@
             android:screenOrientation="portrait"
             tools:replace="android:screenOrientation"
             android:exported="false" />
+        <activity
+            android:name=".PortraitCaptureActivity"
+            android:screenOrientation="portrait"
+            android:exported="false" />
     </application>
 
 </manifest>

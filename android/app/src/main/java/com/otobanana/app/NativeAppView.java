@@ -31,6 +31,8 @@ public final class NativeAppView extends FrameLayout {
     private static final int GOLD = Color.rgb(232, 187, 106);
     private final Actions actions;
     private final FrameLayout content;
+    private final LinearLayout toolbar;
+    private final LinearLayout nav;
     private final TextView title;
     private TextView accountLabel;
     private boolean connected;
@@ -43,7 +45,7 @@ public final class NativeAppView extends FrameLayout {
         shell.setOrientation(LinearLayout.VERTICAL);
         addView(shell, new FrameLayout.LayoutParams(-1, -1));
 
-        LinearLayout toolbar = new LinearLayout(context);
+        toolbar = new LinearLayout(context);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
         toolbar.setPadding(dp(22), dp(18), dp(22), dp(12));
         title = label("OTOBANANA", 21, TEXT, true);
@@ -56,7 +58,7 @@ public final class NativeAppView extends FrameLayout {
         content = new FrameLayout(context);
         shell.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        LinearLayout nav = new LinearLayout(context);
+        nav = new LinearLayout(context);
         nav.setGravity(Gravity.CENTER);
         nav.setPadding(dp(10), dp(8), dp(10), dp(12));
         nav.setBackground(round(CARD, 0, dp(18)));
@@ -76,6 +78,8 @@ public final class NativeAppView extends FrameLayout {
     }
 
     public void showHome(boolean value) {
+        toolbar.setVisibility(VISIBLE);
+        nav.setVisibility(VISIBLE);
         connected = value;
         content.removeAllViews();
         ScrollView scroll = new ScrollView(getContext());
@@ -111,6 +115,8 @@ public final class NativeAppView extends FrameLayout {
     }
 
     public void showSettings() {
+        toolbar.setVisibility(VISIBLE);
+        nav.setVisibility(VISIBLE);
         content.removeAllViews();
         LinearLayout body = column(); body.setPadding(dp(20), dp(12), dp(20), dp(24));
         body.addView(label("设置", 28, TEXT, true), margin(0, 0, 0, 18));
@@ -127,7 +133,13 @@ public final class NativeAppView extends FrameLayout {
         content.addView(body, new FrameLayout.LayoutParams(-1, -1));
     }
 
-    public void showWeb(View view) { content.removeAllViews(); content.addView(view, new FrameLayout.LayoutParams(-1, -1)); }
+    public void showWeb(View view) {
+        // Legacy content pages already provide their own branded header.
+        // Keep the native bottom navigation while removing the duplicate top bar.
+        toolbar.setVisibility(GONE);
+        nav.setVisibility(VISIBLE);
+        content.removeAllViews(); content.addView(view, new FrameLayout.LayoutParams(-1, -1));
+    }
 
     private TextView navButton(String text, OnClickListener listener) { TextView v = label(text, 12, MUTED, true); v.setGravity(Gravity.CENTER); v.setOnClickListener(listener); return v; }
     private TextView button(String text, int background, int foreground) { TextView v = label(text, 14, foreground, true); v.setGravity(Gravity.CENTER); v.setBackground(round(background, 0, dp(14))); return v; }

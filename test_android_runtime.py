@@ -1,5 +1,6 @@
 """Offline integration checks for embedded startup and the native session boundary."""
 import base64
+import json
 import os
 import tempfile
 import unittest
@@ -95,6 +96,62 @@ class AndroidRuntimeTests(unittest.TestCase):
     def test_weak_secret_is_rejected(self):
         with self.assertRaises(ValueError):
             android_runtime.start(preview._HERE, self.temp.name, self.path, "short", FakeCipher())
+
+
+class AndroidSessionImportTests(unittest.TestCase):
+    def setUp(self):
+        for name, value in [("_LOCAL_SESSION_SECRET", "native-test-secret"), ("_auth_epoch", 0), ("_session_expired", False)]:
+            p = patch.object(preview, name, value)
+            p.start(); self.addCleanup(p.stop)
+        p = patch.dict(preview._credential, {"auth_version": 3, "access_token": "previous-at", "user_id": "previous-user"})
+        p.start(); self.addCleanup(p.stop)
+        p = patch.object(preview, "_verify_session_cookies", return_value=("verified-user", {}))
+        self.verify = p.start(); self.addCleanup(p.stop)
+        p = patch.object(preview, "_save_credential", return_value=True)
+        self.save = p.start(); self.addCleanup(p.stop)
+        p = patch.object(preview, "_apply_auth")
+        p.start(); self.addCleanup(p.stop)
+
+    def test_qr_import_accepts_v3_cookies_and_exposes_no_credentials(self):
+        result = android_runtime.accept_credentials(json.dumps({"auth_version": 3, "access_token": "new-at", "refresh_token": "new-rt", "device_id": "device"}))
+        self.assertTrue(result["ok"])
+        self.verify.assert_called_once_with("new-at", "new-rt", "device")
+        self.assertEqual(preview._credential["user_id"], "verified-user")
+        self.assertNotIn("new-at", json.dumps(result))
+        self.assertNotIn("new-rt", json.dumps(result))
+
+    def test_file_import_accepts_cookie_header_and_key_value_lines(self):
+        for text in ["Cookie: access_token=new-at; refresh_token=new-rt; device_id=device", "ACCESS_TOKEN=new-at\nREFRESH_TOKEN=new-rt\nDEVICE_ID=device"]:
+            with self.subTest(text=text):
+                self.assertTrue(android_runtime.accept_credentials(text)["ok"])
+                self.verify.assert_called_with("new-at", "new-rt", "device")
+
+    def test_invalid_candidate_and_save_failure_keep_previous_account(self):
+        before = preview._credential.copy()
+        self.verify.side_effect = preview.AuthRequiredError("Invalid")
+        self.assertFalse(android_runtime.accept_credentials('{"refresh_token":"bad"}')["ok"])
+        self.assertEqual(preview._credential, before)
+        self.verify.side_effect = None
+        self.save.return_value = False
+        self.assertFalse(android_runtime.accept_credentials('{"refresh_token":"new"}')["ok"])
+        self.assertEqual(preview._credential, before)
+
+    def test_cancellation_during_verification_prevents_a_late_commit(self):
+        before = preview._credential.copy()
+        def cancelled(*args):
+            android_runtime.cancel_login()
+            return "verified-user", {}
+        self.verify.side_effect = cancelled
+        self.assertFalse(android_runtime.accept_credentials('{"refresh_token":"new"}')["ok"])
+        self.assertEqual(preview._credential, before)
+        self.save.assert_not_called()
+
+    def test_import_requires_native_runtime_and_bounded_text(self):
+        for text in [None, 12, "x" * 16385]:
+            self.assertFalse(android_runtime.accept_credentials(text)["ok"])
+        with patch.object(preview, "_LOCAL_SESSION_SECRET", ""):
+            self.assertFalse(android_runtime.accept_credentials('{"refresh_token":"new"}')["ok"])
+        self.verify.assert_not_called()
 
 
 if __name__ == "__main__":

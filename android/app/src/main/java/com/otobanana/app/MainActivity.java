@@ -21,6 +21,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import org.json.JSONObject;
+import com.google.zxing.integration.android.IntentIntegrator;
+import com.google.zxing.integration.android.IntentResult;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Bundled UI uses an authenticated loopback service on the phone. */
 public class MainActivity extends Activity {
@@ -30,6 +33,7 @@ public class MainActivity extends Activity {
     private boolean waitingForLinkSetup, loginBusy, callbackBusy;
     private String pendingCallback;
     private GoogleAuthBrowser authBrowser;
+    private AtomicBoolean pairingCancelled;
     private final ServiceConnection connection = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
             service = ((LocalService.LocalBinder) binder).service();
@@ -111,6 +115,12 @@ public class MainActivity extends Activity {
         if (service == null || current == null || !current.startsWith(service.url() + "/")) return true;
         if ("google-login".equals(target.getHost())) startGoogleLogin();
         else if ("import-credential".equals(target.getHost())) openCredentialPicker();
+        else if ("pair-login".equals(target.getHost())) {
+            if (loginBusy) return true;
+            new IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+                    .setPrompt("扫描电脑账号设置中的登录二维码")
+                    .setBeepEnabled(false).setOrientationLocked(false).initiateScan();
+        }
         return true;
     }
 
@@ -138,13 +148,68 @@ public class MainActivity extends Activity {
             }
             String credentials = new String(output.toByteArray(), StandardCharsets.UTF_8);
             if (webView == null || isDestroyed()) return;
-            String value = JSONObject.quote(credentials);
-            webView.evaluateJavascript("(()=>{const e=document.getElementById('loginToken');if(e){e.value="
-                    + value + ";e.focus();}})()", null);
-            Toast.makeText(this, "Credential file loaded. Tap Manual Import.", Toast.LENGTH_LONG).show();
+            importCredentials(credentials);
         } catch (Exception ignored) {
-            Toast.makeText(this, "璇诲彇澶辫触锛岃閫夋嫨鏈簲鐢ㄥ鍑虹殑 txt 鏂囦欢", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "读取失败，请选择登录凭证 TXT 文件", Toast.LENGTH_LONG).show();
         }
+    }
+
+    private boolean acceptCredentials(String text) {
+        PyObject result = Python.getInstance().getModule("android_runtime").callAttr("accept_credentials", text);
+        return result.get("ok").toBoolean();
+    }
+    private void notifyAccount(boolean ok, String message) {
+        runOnUiThread(() -> {
+            loginBusy = false;
+            if (isDestroyed() || webView == null) return;
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+            webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('otobanana-auth-changed',{detail:{ok:"
+                    + ok + ",message:" + JSONObject.quote(message) + "}}))", null);
+        });
+    }
+    private void importCredentials(String text) {
+        if (loginBusy) return;
+        loginBusy = true;
+        Toast.makeText(this, "正在验证账号…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            boolean ok = false;
+            try { ok = acceptCredentials(text); } catch (Exception ignored) {}
+            notifyAccount(ok, ok ? "账号已连接" : "验证失败，请检查网络和登录文件；原有账号已保留");
+        }, "credential-import").start();
+    }
+    private void startPairing(String qr) {
+        if (loginBusy) return;
+        final PairingClient client;
+        try { client = new PairingClient(qr); }
+        catch (Exception ignored) { Toast.makeText(this, "请扫描本工具生成的登录二维码", Toast.LENGTH_LONG).show(); return; }
+        loginBusy = true;
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+        pairingCancelled = cancelled;
+        final AlertDialog dialog = new AlertDialog.Builder(this).setTitle("连接电脑账号")
+                .setMessage("正在建立加密配对连接…").setCancelable(false)
+                .setNegativeButton("取消", (d, which) -> {
+                    cancelled.set(true);
+                    new Thread(() -> { try { Python.getInstance().getModule("android_runtime").callAttr("cancel_login"); } catch (Exception ignored) {} }, "cancel-pairing").start();
+                }).create();
+        dialog.show();
+        new Thread(() -> {
+            boolean ok = false;
+            try {
+                JSONObject credentials = client.receive(Build.MODEL, cancelled, message -> runOnUiThread(() -> {
+                    if (!isDestroyed() && dialog.isShowing()) dialog.setMessage(message);
+                }));
+                if (!cancelled.get()) {
+                    ok = acceptCredentials(credentials.toString());
+                    if (ok) client.complete(Build.MODEL);
+                }
+            } catch (Exception ignored) { /* Never log QR URLs, tokens or raw network exceptions. */ }
+            final boolean connected = ok;
+            runOnUiThread(() -> {
+                if (!isDestroyed()) dialog.dismiss();
+                pairingCancelled = null;
+                notifyAccount(connected, connected ? "账号已连接，手机可独立使用" : cancelled.get() ? "配对已取消" : "配对未完成，请确认同一局域网、电脑确认及网络连接后重试");
+            });
+        }, "account-pairing").start();
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -272,6 +337,11 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        IntentResult scan = IntentIntegrator.parseActivityResult(request, result, data);
+        if (scan != null) {
+            if (scan.getContents() != null) startPairing(scan.getContents());
+            return;
+        }
         if (request == 3 && result == RESULT_OK && data != null && data.getData() != null) {
             loadCredentialText(data.getData());
             return;
@@ -299,6 +369,7 @@ public class MainActivity extends Activity {
         if (webView != null && webView.canGoBack()) webView.goBack(); else super.onBackPressed();
     }
     @Override protected void onDestroy() {
+        if (pairingCancelled != null) pairingCancelled.set(true);
         if (authBrowser != null) authBrowser.close();
         if (service != null) service.detach();
         if (bound) unbindService(connection);

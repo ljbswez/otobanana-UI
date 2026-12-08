@@ -154,6 +154,7 @@ _credential = {
     "user_id": "",
 }
 _session_expired = False
+_auth_epoch = 0
 
 
 _credential_file = credential_store.credential_path(_HERE)
@@ -472,7 +473,7 @@ def _verify_session_cookies(access_token="", refresh_token="", device_id=""):
     return str(me["id"]).strip(), _extract_response_cookies(resp)
 
 
-def _accept_session_cookies(access_token="", refresh_token="", device_id="", user_id=""):
+def _accept_session_cookies(access_token="", refresh_token="", device_id="", user_id="", expected_epoch=None):
     """先验证新版 Cookie 会话，再原子替换现有登录态，失败时保留旧会话。"""
     global _session_expired
     access_token = _sanitize_cookie_value(access_token)
@@ -482,6 +483,8 @@ def _accept_session_cookies(access_token="", refresh_token="", device_id="", use
         raise AuthRequiredError("未找到有效的 OTOBANANA 登录状态")
     me_id, updated = _verify_session_cookies(access_token, refresh_token, device_id)
     with _auth_lock:
+        if expected_epoch is not None and expected_epoch != _auth_epoch:
+            raise AuthRequiredError("登录已取消，请重新连接")
         original = _credential.copy()
         original_expired = _session_expired
         _credential["auth_version"] = _SESSION_AUTH_VERSION
@@ -1945,10 +1948,11 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"error": "内部错误,详见服务端日志"}, status=500)
 
     def _post_logout(self):
-        global _session_expired, _pairing_account_id
+        global _session_expired, _pairing_account_id, _auth_epoch
         _cancel_pairing()
         _pairing_account_id = ""
         with _auth_lock:
+            _auth_epoch += 1
             _credential["auth_version"] = _SESSION_AUTH_VERSION
             _credential["refresh_token"] = _credential["code_verifier"] = _credential["access_token"] = ""
             _credential["device_id"] = ""

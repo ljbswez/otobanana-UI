@@ -8,6 +8,34 @@ _server = None
 _lock = threading.Lock()
 
 
+def cancel_login():
+    import preview
+    with preview._auth_lock:
+        preview._auth_epoch += 1
+
+
+def accept_credentials(text):
+    """Validate native QR/file imports without passing credentials to JavaScript."""
+    import preview
+    if not preview._LOCAL_SESSION_SECRET or not isinstance(text, str) or len(text.encode("utf-8")) > 16384:
+        return {"ok": False, "message": "登录文件无效或本地服务未就绪"}
+    with preview._auth_lock:
+        epoch = preview._auth_epoch
+    try:
+        access, refresh, device, single = preview._parse_manual_credentials({"credential": text})
+        if not (access or refresh):
+            raise ValueError("Missing session cookies")
+        try:
+            preview._accept_session_cookies(access, refresh, device, expected_epoch=epoch)
+        except preview.AuthRequiredError:
+            if not single:
+                raise
+            preview._accept_session_cookies("", access, device, expected_epoch=epoch)
+        return {"ok": True, "message": "账号已连接"}
+    except Exception:
+        return {"ok": False, "message": "验证未完成，请检查网络和新版登录文件；原有账号已保留"}
+
+
 def begin_google():
     import android_oauth
     import preview

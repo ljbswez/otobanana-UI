@@ -133,6 +133,19 @@ export async function mount(ctx) {
   }
 
   ctx.listen(events, "auth", render);
+  ctx.listen(window, "otobanana-auth-changed", async event => {
+    if (!ctx.active() || !android) return;
+    if (!event.detail?.ok) {
+      $("loginMsg").textContent = event.detail?.message || "账号连接未完成，请重试";
+      return;
+    }
+    try {
+      const data = await refreshAuth();
+      if (ctx.active() && data.logged_in) success(data);
+    } catch {
+      if (ctx.active()) $("loginMsg").textContent = "无法读取账号状态，请刷新重试";
+    }
+  });
 
   ctx.listen($("windowLoginBtn"), "click", async () => {
     stopPolling();

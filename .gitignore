@@ -17,6 +17,7 @@ build/
 dist/
 *.exe
 *.apk
+!releases/android/*.apk
 *.spec
 !OtobananaApp.spec
 

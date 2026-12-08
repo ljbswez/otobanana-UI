@@ -5,6 +5,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.*;
+import android.content.pm.ActivityInfo;
 import android.content.pm.verify.domain.DomainVerificationManager;
 import android.content.pm.verify.domain.DomainVerificationUserState;
 import android.net.Uri;
@@ -13,6 +14,7 @@ import android.provider.Settings;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.webkit.*;
+import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import com.chaquo.python.Python;
@@ -31,6 +33,7 @@ public class MainActivity extends Activity {
     private LocalService service;
     private boolean bound;
     private boolean waitingForLinkSetup, loginBusy, callbackBusy;
+    private boolean scanAfterPermission;
     private String pendingCallback;
     private GoogleAuthBrowser authBrowser;
     private AtomicBoolean pairingCancelled;
@@ -56,56 +59,100 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(start); else startService(start);
         bound = bindService(start, connection, BIND_AUTO_CREATE);
     }
-    @SuppressLint("SetJavaScriptEnabled")
+    private NativeAppView nativeView;
+    private FrameLayout appFrame;
+
     private void showService(LocalService ready) {
-        if (isFinishing() || isDestroyed() || webView != null) return;
+        if (isFinishing() || isDestroyed() || nativeView != null) return;
         if (ready.error() != null) {
             TextView message = new TextView(this);
-            message.setText(ready.error()); setContentView(message); return;
+            message.setText(ready.error()); message.setTextSize(16); message.setPadding(32, 64, 32, 32);
+            setContentView(message); return;
         }
-        webView = new WebView(this);
-        WebSettings settings = webView.getSettings();
-        settings.setJavaScriptEnabled(true); settings.setDomStorageEnabled(true);
-        settings.setSupportMultipleWindows(true);
-        settings.setAllowFileAccess(false); settings.setAllowContentAccess(false);
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        webView.setWebChromeClient(new WebChromeClient() {
-            @Override public boolean onCreateWindow(WebView view, boolean dialog, boolean gesture, Message message) {
-                if (!gesture) return false;
-                // window.open / target=_blank must use the system browser too.
-                WebView popup = new WebView(MainActivity.this);
-                popup.setWebViewClient(new WebViewClient() {
-                    @Override public void onPageStarted(WebView child, String url, android.graphics.Bitmap icon) {
-                        child.stopLoading(); openExternal(Uri.parse(url)); child.destroy();
-                    }
-                });
-                ((WebView.WebViewTransport) message.obj).setWebView(popup);
-                message.sendToTarget();
-                return true;
-            }
+        appFrame = new FrameLayout(this);
+        nativeView = new NativeAppView(this, new NativeAppView.Actions() {
+            @Override public void scan() { beginScan(); }
+            @Override public void importFile() { openCredentialPicker(); }
+            @Override public void explore() { openWebPage("/discover"); }
+            @Override public void downloads() { openWebPage("/downloads"); }
+            @Override public void settings() { nativeView.showSettings(); }
         });
-        webView.setWebViewClient(new WebViewClient() {
-            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                if (handleNativeAction(request.getUrl())) return true;
-                String target = request.getUrl().toString();
-                if (target.equals(ready.url()) || target.startsWith(ready.url() + "/")) return false;
-                openExternal(request.getUrl()); return true;
-            }
-            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
-                if (handleNativeAction(Uri.parse(url))) { view.stopLoading(); return; }
-                if (url.equals(ready.url()) || url.startsWith(ready.url() + "/")) return;
-                view.stopLoading();
-                openExternal(Uri.parse(url));
-                view.loadUrl(ready.url());
-            }
-        });
-        CookieManager cookies = CookieManager.getInstance();
-        cookies.setAcceptCookie(true); cookies.setAcceptThirdPartyCookies(webView, false);
-        setContentView(webView);
-        cookies.setCookie(ready.url(), ready.cookie(), value -> {
-            webView.loadUrl(ready.url());
-            finishPendingLogin();
-        });
+        appFrame.addView(nativeView, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(appFrame);
+        nativeView.showHome(ready.accountConnected());
+        finishPendingLogin();
+    }
+
+    private void beginScan() {
+        if (loginBusy) return;
+        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.CAMERA)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            scanAfterPermission = true;
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, 11);
+            return;
+        }
+        beginScanNow();
+    }
+
+    private void beginScanNow() {
+        if (loginBusy) return;
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        new IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+                .setPrompt("Scan the computer login QR code")
+                .setBeepEnabled(false).setOrientationLocked(true).initiateScan();
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request == 11) {
+            boolean granted = results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            boolean retry = scanAfterPermission; scanAfterPermission = false;
+            if (granted && retry) beginScanNow();
+            else if (retry) Toast.makeText(this, "需要相机权限才能扫描电脑二维码", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void openWebPage(String path) {
+        if (service == null || nativeView == null) return;
+        if (webView == null) {
+            webView = new WebView(this);
+            WebSettings settings = webView.getSettings();
+            settings.setJavaScriptEnabled(true); settings.setDomStorageEnabled(true);
+            settings.setSupportMultipleWindows(true);
+            settings.setAllowFileAccess(false); settings.setAllowContentAccess(false);
+            settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+            webView.setWebChromeClient(new WebChromeClient() {
+                @Override public boolean onCreateWindow(WebView view, boolean dialog, boolean gesture, Message message) {
+                    if (!gesture) return false;
+                    WebView popup = new WebView(MainActivity.this);
+                    popup.setWebViewClient(new WebViewClient() {
+                        @Override public void onPageStarted(WebView child, String url, android.graphics.Bitmap icon) {
+                            child.stopLoading(); openExternal(Uri.parse(url)); child.destroy();
+                        }
+                    });
+                    ((WebView.WebViewTransport) message.obj).setWebView(popup); message.sendToTarget(); return true;
+                }
+            });
+            webView.setWebViewClient(new WebViewClient() {
+                @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                    if (handleNativeAction(request.getUrl())) return true;
+                    String target = request.getUrl().toString();
+                    if (target.equals(service.url()) || target.startsWith(service.url() + "/")) return false;
+                    openExternal(request.getUrl()); return true;
+                }
+                @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+                    if (handleNativeAction(Uri.parse(url))) { view.stopLoading(); return; }
+                    if (url.equals(service.url()) || url.startsWith(service.url() + "/")) return;
+                    view.stopLoading(); openExternal(Uri.parse(url)); view.loadUrl(service.url());
+                }
+            });
+            CookieManager cookies = CookieManager.getInstance();
+            cookies.setAcceptCookie(true); cookies.setAcceptThirdPartyCookies(webView, false);
+            cookies.setCookie(service.url(), service.cookie(), value -> webView.loadUrl(service.url()));
+        }
+        nativeView.showWeb(webView);
+        webView.loadUrl(service.url() + (path.startsWith("/") ? path : "/" + path));
     }
 
     private boolean handleNativeAction(Uri target) {
@@ -117,9 +164,10 @@ public class MainActivity extends Activity {
         else if ("import-credential".equals(target.getHost())) openCredentialPicker();
         else if ("pair-login".equals(target.getHost())) {
             if (loginBusy) return true;
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
             new IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
                     .setPrompt("扫描电脑账号设置中的登录二维码")
-                    .setBeepEnabled(false).setOrientationLocked(false).initiateScan();
+                    .setBeepEnabled(false).setOrientationLocked(true).initiateScan();
         }
         return true;
     }
@@ -147,7 +195,7 @@ public class MainActivity extends Activity {
                 output.write(buffer, 0, count);
             }
             String credentials = new String(output.toByteArray(), StandardCharsets.UTF_8);
-            if (webView == null || isDestroyed()) return;
+            if (isDestroyed()) return;
             importCredentials(credentials);
         } catch (Exception ignored) {
             Toast.makeText(this, "读取失败，请选择登录凭证 TXT 文件", Toast.LENGTH_LONG).show();
@@ -161,9 +209,10 @@ public class MainActivity extends Activity {
     private void notifyAccount(boolean ok, String message) {
         runOnUiThread(() -> {
             loginBusy = false;
-            if (isDestroyed() || webView == null) return;
+            if (isDestroyed()) return;
             Toast.makeText(this, message, Toast.LENGTH_LONG).show();
-            webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('otobanana-auth-changed',{detail:{ok:"
+            if (nativeView != null) nativeView.setAccountConnected(ok);
+            if (webView != null) webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('otobanana-auth-changed',{detail:{ok:"
                     + ok + ",message:" + JSONObject.quote(message) + "}}))", null);
         });
     }
@@ -366,7 +415,11 @@ public class MainActivity extends Activity {
         }
     }
     @Override public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) webView.goBack(); else super.onBackPressed();
+        if (webView != null) {
+            if (webView.canGoBack()) webView.goBack();
+            else if (nativeView != null) nativeView.showHome(service != null && service.accountConnected());
+            else super.onBackPressed();
+        } else super.onBackPressed();
     }
     @Override protected void onDestroy() {
         if (pairingCancelled != null) pairingCancelled.set(true);

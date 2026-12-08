@@ -20,6 +20,10 @@ public class LocalService extends Service {
     public String url() { return url; }
     public String error() { return error; }
     public String cookie() { return "otobanana_local=" + secret + "; Path=/; HttpOnly; SameSite=Strict"; }
+    public boolean accountConnected() {
+        try { return Python.getInstance().getModule("preview").callAttr("_has_v3_session").toBoolean(); }
+        catch (Exception ignored) { return false; }
+    }
     public void whenReady(java.util.function.Consumer<LocalService> callback) {
         listener = callback;
         if (url != null || error != null) callback.accept(this);

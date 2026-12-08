@@ -6,9 +6,9 @@
 
 ## 主要功能
 
-2.3.1 修复了热门推荐翻页游标过期后持续出现 HTTP 410 的问题：发现页及搜索页会自动重新获取第一页并更新分页状态。详见 [修复说明](HOTFIX.md)。
+2.4.0 修复了热门推荐翻页游标过期后持续出现 HTTP 410 的问题：发现页及搜索页会自动重新获取第一页并更新分页状态。详见 [修复说明](HOTFIX.md)。
 
-Android 安装包：[Otobanana-Android-2.3.1.apk](releases/android/Otobanana-Android-2.3.1.apk)（原签名覆盖升级，versionCode 14）。手机端支持扫码连接电脑账号及新版登录文件自动导入，详见 [Android 说明](android/README.md)。
+Android 安装包：[Otobanana-Android-2.4.0.apk](releases/android/Otobanana-Android-2.4.0.apk)（原签名覆盖升级，versionCode 15）。手机端支持扫码连接电脑账号及新版登录文件自动导入，详见 [Android 说明](android/README.md)。
 
 - **新版原站全量适配**：完整对接 OTOBANANA 新版接口，支持直链 MP3（`fallbackAudioUrl`）流式播放（`Range` 拖动）与断点续传下载，签名链接 403 过期时自动刷新重试。
 - **深色暖金界面（零构建纯前端）**：`index.html` + `web/` 原生 ES Module，无需 Node/npm 构建；支持分组导航、响应式手机抽屉菜单与多路音频播放列表（站内切页保持播放不中断）。

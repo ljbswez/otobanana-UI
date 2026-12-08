@@ -1,9 +1,9 @@
-# Android 2.3.1
+# Android 2.4.0
 
-[下载签名安装包](Otobanana-Android-2.3.1.apk) · [SHA-256 校验值](SHA256SUMS.txt)
+[下载签名安装包](Otobanana-Android-2.4.0.apk) · [SHA-256 校验值](SHA256SUMS.txt)
 
 - applicationId：`com.otobanana.app`
-- versionName：`2.3.1`；versionCode：`14`
+- versionName：`2.4.0`；versionCode：`15`
 - Android 7.0 / API 24 及以上；arm64-v8a、x86_64
 - 沿用原发布签名，可覆盖安装 2.2.0 及更早的同签名版本。
 - 包含发现页和搜索分页 HTTP 410 自动恢复、新版 Cookie 会话、扫码配对和凭证文件自动导入。

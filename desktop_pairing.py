@@ -33,7 +33,14 @@ def private_addresses():
     result = []
     for value in candidates:
         address = ipaddress.ip_address(value)
-        if address.is_private and not address.is_loopback and not address.is_link_local and value not in result:
+        # Only RFC1918 addresses are reachable from ordinary home/office LANs.
+        # ipaddress.is_private also includes benchmark, documentation and
+        # link-local ranges (for example 198.18.0.1), which made the QR point
+        # at a virtual adapter instead of the phone's Wi-Fi network.
+        rfc1918 = (address in ipaddress.ip_network("10.0.0.0/8")
+                   or address in ipaddress.ip_network("172.16.0.0/12")
+                   or address in ipaddress.ip_network("192.168.0.0/16"))
+        if rfc1918 and not address.is_loopback and not address.is_link_local and value not in result:
             result.append(value)
     return result
 

@@ -1,6 +1,6 @@
 # OTOBANANA Downloader
 
-一个本地运行的 [OTOBANANA](https://otobanana.com/) 音声作品浏览、试听、管理与下载工具，提供 **本地 Web UI（Windows 可打包单文件 EXE）**、**交互式 CLI**、**Chrome 登录同步扩展**、**局域网二维码配对** 与 **Android 独立 WebView 壳**。
+一个本地运行的 [OTOBANANA](https://otobanana.com/) 音声作品浏览、试听、管理与下载工具，提供 **本地 Web UI（Windows 可打包单文件 EXE）**、**交互式 CLI**、**Chrome 登录同步扩展**、**局域网二维码配对** 与 **Android Native App**。
 
 > 本项目基于 [wploits/otobanana-downloader](https://github.com/)（GPL-3.0）持续演进，已全面适配 OTOBANANA 新版 Nuxt BFF 接口（`https://otobanana.com/api/*`）与 `HttpOnly` Cookie 会话机制。
 

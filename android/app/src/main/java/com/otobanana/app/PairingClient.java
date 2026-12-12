@@ -2,6 +2,8 @@ package com.otobanana.app;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.IOException;
+import java.net.Proxy;
 import java.net.URI;
 import java.net.URL;
 import java.net.URLDecoder;
@@ -22,6 +24,10 @@ import org.json.JSONObject;
 
 /** A QR pins one temporary LAN certificate. No global TLS policy is changed. */
 public final class PairingClient {
+    static final class Rejected extends IOException {
+        final int status;
+        Rejected(int status) { this.status = status; }
+    }
     private final String base, session, secret, nonce;
     private final SSLContext context;
 
@@ -78,7 +84,7 @@ public final class PairingClient {
         StringBuilder out = new StringBuilder(); for (byte b : value) out.append(String.format(java.util.Locale.ROOT, "%02x", b & 255)); return out.toString();
     }
     private JSONObject post(String path, String device) throws Exception {
-        HttpsURLConnection connection = (HttpsURLConnection) new URL(base + path).openConnection();
+        HttpsURLConnection connection = (HttpsURLConnection) new URL(base + path).openConnection(Proxy.NO_PROXY);
         // The default hostname verifier remains enabled and checks the certificate IP SAN.
         connection.setSSLSocketFactory(context.getSocketFactory());
         connection.setConnectTimeout(6000); connection.setReadTimeout(10000);
@@ -91,7 +97,7 @@ public final class PairingClient {
         try {
             try (java.io.OutputStream output = connection.getOutputStream()) { output.write(body); }
             int status = connection.getResponseCode();
-            if (status != 200 && status != 202) throw new java.io.IOException(status == 410 ? "二维码已过期，请在电脑重新生成" : status == 409 ? "二维码已使用或账号已变更，请重新配对" : "配对被拒绝，请重新扫描电脑二维码");
+            if (status != 200 && status != 202) throw new Rejected(status);
             try (InputStream input = connection.getInputStream(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
                 byte[] buffer = new byte[2048]; int count;
                 while ((count = input.read(buffer)) != -1) {
@@ -116,7 +122,8 @@ public final class PairingClient {
             }
             Thread.sleep(1000);
         }
-        throw new InterruptedException();
+        if (cancelled.get()) throw new InterruptedException();
+        throw new Rejected(410);
     }
     public void complete(String device) { try { post("/pair/complete", device); } catch (Exception ignored) {} }
 }

@@ -17,7 +17,9 @@ import android.widget.TextView;
 public final class NativeAppView extends FrameLayout {
     public interface Actions {
         void scan();
+        void readQrImage();
         void importFile();
+        void exportFiles();
         void explore();
         void downloads();
         void settings();
@@ -110,7 +112,6 @@ public final class NativeAppView extends FrameLayout {
         importButton.setOnClickListener(v -> actions.importFile());
         tip.addView(importButton, new LinearLayout.LayoutParams(-1, dp(46)));
         body.addView(tip, margin(0, 0, 0, 18));
-        body.addView(label("v2.4.0  ·  安全连接 · 本地下载", 12, Color.rgb(112, 116, 126), false));
         scroll.addView(body); content.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
     }
 
@@ -122,15 +123,27 @@ public final class NativeAppView extends FrameLayout {
         body.addView(label("设置", 28, TEXT, true), margin(0, 0, 0, 18));
         LinearLayout account = card();
         account.addView(label("账号与同步", 13, MUTED, false), margin(0, 0, 0, 8));
-        account.addView(label(connected ? "已连接电脑账号" : "尚未连接账号", 18, connected ? GOLD : TEXT, true), margin(0, 0, 0, 14));
+        accountLabel = label("", 18, TEXT, true);
+        setAccountConnected(connected);
+        account.addView(accountLabel, margin(0, 0, 0, 14));
         TextView scan = button("扫描电脑二维码", GOLD, BG); scan.setOnClickListener(v -> actions.scan());
         account.addView(scan, new LinearLayout.LayoutParams(-1, dp(46)));
+        addSettingsAction(account, "从图片识别登录二维码", actions::readQrImage);
+        addSettingsAction(account, "从文件导入登录状态", actions::importFile);
         body.addView(account, margin(0, 0, 0, 14));
-        TextView importButton = button("从文件导入登录状态", CARD_SOFT, TEXT); importButton.setOnClickListener(v -> actions.importFile());
-        body.addView(importButton, margin(0, 0, 0, 22));
+        addSettingsAction(body, "导出已下载作品", actions::exportFiles);
         body.addView(label("应用版本", 13, MUTED, false), margin(0, 0, 0, 5));
-        body.addView(label("OTOBANANA Android 2.4.0", 16, TEXT, true));
-        content.addView(body, new FrameLayout.LayoutParams(-1, -1));
+        body.addView(label("2.4.1", 16, TEXT, true));
+        ScrollView scroll = new ScrollView(getContext());
+        scroll.addView(body);
+        content.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private void addSettingsAction(LinearLayout parent, String text, Runnable action) {
+        TextView control = button(text, CARD_SOFT, TEXT);
+        control.setMinHeight(dp(46));
+        control.setOnClickListener(v -> action.run());
+        parent.addView(control, margin(0, 10, 0, 6));
     }
 
     public void showWeb(View view) {

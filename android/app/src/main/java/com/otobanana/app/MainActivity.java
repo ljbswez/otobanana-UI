@@ -8,11 +8,11 @@ import android.content.*;
 import android.content.pm.ActivityInfo;
 import android.content.pm.verify.domain.DomainVerificationManager;
 import android.content.pm.verify.domain.DomainVerificationUserState;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.*;
 import android.provider.Settings;
-import android.view.Menu;
-import android.view.MenuItem;
 import android.webkit.*;
 import android.widget.FrameLayout;
 import android.widget.TextView;
@@ -23,12 +23,21 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import org.json.JSONObject;
+import com.google.zxing.BinaryBitmap;
+import com.google.zxing.DecodeHintType;
+import com.google.zxing.RGBLuminanceSource;
+import com.google.zxing.common.HybridBinarizer;
+import com.google.zxing.qrcode.QRCodeReader;
 import com.google.zxing.integration.android.IntentIntegrator;
 import com.google.zxing.integration.android.IntentResult;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.Collections;
+import android.util.Log;
 
 /** Bundled UI uses an authenticated loopback service on the phone. */
 public class MainActivity extends Activity {
+    private static final int PICK_QR_IMAGE = 12;
+    private static final String PAIR_LOG = "OtobananaPairing";
     private WebView webView;
     private LocalService service;
     private boolean bound;
@@ -72,7 +81,9 @@ public class MainActivity extends Activity {
         appFrame = new FrameLayout(this);
         nativeView = new NativeAppView(this, new NativeAppView.Actions() {
             @Override public void scan() { beginScan(); }
+            @Override public void readQrImage() { openQrImagePicker(); }
             @Override public void importFile() { openCredentialPicker(); }
+            @Override public void exportFiles() { exportFilesPicker(); }
             @Override public void explore() { openWebPage("/discover"); }
             @Override public void downloads() { openWebPage("/downloads"); }
             @Override public void settings() { nativeView.showSettings(); }
@@ -99,7 +110,7 @@ public class MainActivity extends Activity {
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         new IntentIntegrator(this).setCaptureActivity(PortraitCaptureActivity.class)
                 .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
-                .setPrompt("Scan the computer login QR code")
+                .setPrompt("扫描电脑账号设置中的登录二维码")
                 .setBeepEnabled(false).setOrientationLocked(true).initiateScan();
     }
 
@@ -116,6 +127,7 @@ public class MainActivity extends Activity {
     @SuppressLint("SetJavaScriptEnabled")
     private void openWebPage(String path) {
         if (service == null || nativeView == null) return;
+        String targetUrl = service.url() + path;
         if (webView == null) {
             webView = new WebView(this);
             WebSettings settings = webView.getSettings();
@@ -150,10 +162,13 @@ public class MainActivity extends Activity {
             });
             CookieManager cookies = CookieManager.getInstance();
             cookies.setAcceptCookie(true); cookies.setAcceptThirdPartyCookies(webView, false);
-            cookies.setCookie(service.url(), service.cookie(), value -> webView.loadUrl(service.url()));
+            cookies.setCookie(service.url(), service.cookie(), value -> {
+                if (!isDestroyed() && webView != null) webView.loadUrl(targetUrl);
+            });
+        } else {
+            webView.loadUrl(targetUrl);
         }
         nativeView.showWeb(webView);
-        webView.loadUrl(service.url() + (path.startsWith("/") ? path : "/" + path));
     }
 
     private boolean handleNativeAction(Uri target) {
@@ -163,15 +178,57 @@ public class MainActivity extends Activity {
         if (service == null || current == null || !current.startsWith(service.url() + "/")) return true;
         if ("google-login".equals(target.getHost())) startGoogleLogin();
         else if ("import-credential".equals(target.getHost())) openCredentialPicker();
-        else if ("pair-login".equals(target.getHost())) {
-            if (loginBusy) return true;
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-            new IntentIntegrator(this).setCaptureActivity(PortraitCaptureActivity.class)
-                    .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
-                    .setPrompt("扫描电脑账号设置中的登录二维码")
-                    .setBeepEnabled(false).setOrientationLocked(true).initiateScan();
-        }
+        else if ("pair-login".equals(target.getHost())) beginScan();
         return true;
+    }
+
+    private void openQrImagePicker() {
+        if (loginBusy) return;
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+        try { startActivityForResult(pick, PICK_QR_IMAGE); }
+        catch (ActivityNotFoundException ignored) {
+            Toast.makeText(this, "无法打开图片选择器", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void readQrImage(Uri uri) {
+        if (loginBusy) return;
+        loginBusy = true;
+        new Thread(() -> {
+            String text = null;
+            try {
+                BitmapFactory.Options options = new BitmapFactory.Options();
+                options.inJustDecodeBounds = true;
+                try (InputStream stream = getContentResolver().openInputStream(uri)) {
+                    BitmapFactory.decodeStream(stream, null, options);
+                }
+                if (options.outWidth <= 0 || options.outHeight <= 0) throw new IllegalArgumentException();
+                options.inJustDecodeBounds = false;
+                options.inSampleSize = 1;
+                while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 2048) {
+                    options.inSampleSize *= 2;
+                }
+                Bitmap bitmap;
+                try (InputStream stream = getContentResolver().openInputStream(uri)) {
+                    bitmap = BitmapFactory.decodeStream(stream, null, options);
+                }
+                if (bitmap == null) throw new IllegalArgumentException();
+                int width = bitmap.getWidth(), height = bitmap.getHeight();
+                int[] pixels = new int[width * height];
+                try { bitmap.getPixels(pixels, 0, width, 0, 0, width, height); }
+                finally { bitmap.recycle(); }
+                BinaryBitmap image = new BinaryBitmap(new HybridBinarizer(new RGBLuminanceSource(width, height, pixels)));
+                text = new QRCodeReader().decode(image, Collections.singletonMap(DecodeHintType.TRY_HARDER, true)).getText();
+            } catch (Exception ignored) { /* The image and QR contents stay local. */ }
+            String qr = text;
+            runOnUiThread(() -> {
+                loginBusy = false;
+                if (isDestroyed()) return;
+                if (qr == null) Toast.makeText(this, "没有识别到二维码，请选一张清晰的二维码截图", Toast.LENGTH_LONG).show();
+                else startPairing(qr);
+            });
+        }, "qr-image").start();
     }
 
     private void openCredentialPicker() {
@@ -204,16 +261,15 @@ public class MainActivity extends Activity {
         }
     }
 
-    private boolean acceptCredentials(String text) {
-        PyObject result = Python.getInstance().getModule("android_runtime").callAttr("accept_credentials", text);
-        return result.get("ok").toBoolean();
+    private PyObject acceptCredentials(String text) {
+        return Python.getInstance().getModule("android_runtime").callAttr("accept_credentials", text);
     }
     private void notifyAccount(boolean ok, String message) {
         runOnUiThread(() -> {
             loginBusy = false;
             if (isDestroyed()) return;
             Toast.makeText(this, message, Toast.LENGTH_LONG).show();
-            if (nativeView != null) nativeView.setAccountConnected(ok);
+            if (nativeView != null && service != null) nativeView.setAccountConnected(service.accountConnected());
             if (webView != null) webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('otobanana-auth-changed',{detail:{ok:"
                     + ok + ",message:" + JSONObject.quote(message) + "}}))", null);
         });
@@ -223,16 +279,24 @@ public class MainActivity extends Activity {
         loginBusy = true;
         Toast.makeText(this, "正在验证账号…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
-            boolean ok = false;
-            try { ok = acceptCredentials(text); } catch (Exception ignored) {}
-            notifyAccount(ok, ok ? "账号已连接" : "验证失败，请检查网络和登录文件；原有账号已保留");
+            try {
+                PyObject result = acceptCredentials(text);
+                notifyAccount(result.callAttr("__getitem__", "ok").toBoolean(),
+                        result.callAttr("__getitem__", "message").toString());
+            } catch (Exception ignored) {
+                notifyAccount(false, "验证失败，请检查网络和登录文件；原有账号已保留");
+            }
         }, "credential-import").start();
     }
     private void startPairing(String qr) {
         if (loginBusy) return;
         final PairingClient client;
         try { client = new PairingClient(qr); }
-        catch (Exception ignored) { Toast.makeText(this, "二维码格式不正确，请扫描电脑账号设置中的二维码", Toast.LENGTH_LONG).show(); return; }
+        catch (Exception ignored) {
+            Log.i(PAIR_LOG, "Invalid pairing QR");
+            Toast.makeText(this, "二维码格式不正确，请使用电脑账号设置生成的二维码", Toast.LENGTH_LONG).show();
+            return;
+        }
         loginBusy = true;
         final AtomicBoolean cancelled = new AtomicBoolean(false);
         pairingCancelled = cancelled;
@@ -243,6 +307,7 @@ public class MainActivity extends Activity {
                     new Thread(() -> { try { Python.getInstance().getModule("android_runtime").callAttr("cancel_login"); } catch (Exception ignored) {} }, "cancel-pairing").start();
                 }).create();
         dialog.show();
+        Log.i(PAIR_LOG, "Pairing started");
         new Thread(() -> {
             boolean ok = false;
             String failure = "配对未完成，请确认电脑二维码仍在有效期内";
@@ -251,23 +316,46 @@ public class MainActivity extends Activity {
                     if (!isDestroyed() && dialog.isShowing()) dialog.setMessage(message);
                 }));
                 if (!cancelled.get()) {
-                    ok = acceptCredentials(credentials.toString());
-                    if (ok) client.complete(Build.MODEL);
+                    Log.i(PAIR_LOG, "Credentials received; verifying website session");
+                    PyObject result = acceptCredentials(credentials.toString());
+                    // PyObject.get reads Python attributes. A dict stores these as keys.
+                    ok = result.callAttr("__getitem__", "ok").toBoolean();
+                    if (ok) {
+                        client.complete(Build.MODEL);
+                        Log.i(PAIR_LOG, "Pairing completed");
+                    } else {
+                        failure = result.callAttr("__getitem__", "message").toString();
+                        Log.i(PAIR_LOG, "Website session verification failed");
+                    }
                 }
             } catch (Exception error) {
                 failure = pairingFailureMessage(error);
+                String reason = error instanceof PairingClient.Rejected
+                        ? "HTTP " + ((PairingClient.Rejected) error).status : error.getClass().getSimpleName();
+                Log.i(PAIR_LOG, "Pairing stopped: " + reason);
             }
             final boolean connected = ok;
             final String resultMessage = failure;
             runOnUiThread(() -> {
                 if (!isDestroyed()) dialog.dismiss();
                 pairingCancelled = null;
-                notifyAccount(connected, connected ? "账号已连接，手机可独立使用" : cancelled.get() ? "配对已取消" : resultMessage);
+                String message = connected ? "账号已连接，手机可独立使用" : cancelled.get() ? "配对已取消" : resultMessage;
+                notifyAccount(connected, message);
+                if (!connected && !cancelled.get() && !isDestroyed() && !isFinishing()) {
+                    new AlertDialog.Builder(this).setTitle("配对未完成").setMessage(message)
+                            .setPositiveButton("知道了", null).show();
+                }
             });
         }, "account-pairing").start();
     }
 
     private String pairingFailureMessage(Exception error) {
+        if (error instanceof PairingClient.Rejected) {
+            int status = ((PairingClient.Rejected) error).status;
+            if (status == 410) return "二维码已过期，请在电脑重新生成后再扫";
+            if (status == 409) return "此二维码已使用，或电脑账号发生变化，请重新生成";
+            return "电脑拒绝配对请求，请重新生成二维码后再扫";
+        }
         String type = error.getClass().getSimpleName();
         if (type.contains("SSL") || type.contains("Certificate")) return "电脑证书校验失败，请重新生成二维码后再扫";
         if (type.contains("Timeout")) return "连接电脑超时，请确认手机和电脑在同一 Wi-Fi";
@@ -364,8 +452,8 @@ public class MainActivity extends Activity {
             String message = "登录验证失败，请重新登录";
             try {
                 PyObject result = Python.getInstance().getModule("android_runtime").callAttr("finish_google", callback);
-                success = result.get("ok").toBoolean();
-                message = result.get("message").toString();
+                success = result.callAttr("__getitem__", "ok").toBoolean();
+                message = result.callAttr("__getitem__", "message").toString();
             } catch (Exception ignored) { /* Never log an authorization code or token. */ }
             final boolean ok = success;
             final String display = message;
@@ -384,24 +472,17 @@ public class MainActivity extends Activity {
         try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); }
         catch (ActivityNotFoundException ignored) { }
     }
-    @Override public boolean onCreateOptionsMenu(Menu menu) {
-        menu.add(0, 1, 0, "导出已下载作品"); menu.add(0, 2, 1, "账号设置"); return true;
-    }
-    @Override public boolean onOptionsItemSelected(MenuItem item) {
-        if (item.getItemId() == 1) {
-            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), 2);
-            return true;
-        }
-        if (item.getItemId() == 2) {
-            if (webView != null && service != null) webView.loadUrl(service.url() + "/settings");
-            return true;
-        }
-        return super.onOptionsItemSelected(item);
+    private void exportFilesPicker() {
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), 2);
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == PICK_QR_IMAGE) {
+            if (result == RESULT_OK && data != null && data.getData() != null) readQrImage(data.getData());
+            return;
+        }
         IntentResult scan = IntentIntegrator.parseActivityResult(request, result, data);
         if (scan != null) {
             if (scan.getContents() != null) startPairing(scan.getContents());

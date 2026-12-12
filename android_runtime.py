@@ -17,6 +17,7 @@ def cancel_login():
 def accept_credentials(text):
     """Validate native QR/file imports without passing credentials to JavaScript."""
     import preview
+    import requests
     if not preview._LOCAL_SESSION_SECRET or not isinstance(text, str) or len(text.encode("utf-8")) > 16384:
         return {"ok": False, "message": "登录文件无效或本地服务未就绪"}
     with preview._auth_lock:
@@ -32,6 +33,10 @@ def accept_credentials(text):
                 raise
             preview._accept_session_cookies("", access, device, expected_epoch=epoch)
         return {"ok": True, "message": "账号已连接"}
+    except preview.AuthRequiredError:
+        return {"ok": False, "message": "原站登录状态无效或操作已取消，请在电脑重新登录后再配对"}
+    except requests.RequestException:
+        return {"ok": False, "message": "手机已收到登录信息，但无法连接原站验证。请检查手机网络后重新配对"}
     except Exception:
         return {"ok": False, "message": "验证未完成，请检查网络和新版登录文件；原有账号已保留"}
 

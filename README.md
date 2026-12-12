@@ -8,7 +8,7 @@
 
 2.4.0 修复了热门推荐翻页游标过期后持续出现 HTTP 410 的问题：发现页及搜索页会自动重新获取第一页并更新分页状态。详见 [修复说明](HOTFIX.md)。
 
-Android 安装包：[Otobanana-Android-2.4.0.apk](releases/android/Otobanana-Android-2.4.0.apk)（原签名覆盖升级，versionCode 15）。手机端支持扫码连接电脑账号及新版登录文件自动导入，详见 [Android 说明](android/README.md)。
+Android 2.4.1 修复了重复标题栏和收到电脑登录信息后显示配对失败的问题。安装包沿用原签名，可以覆盖升级。[下载 APK](releases/android/Otobanana-Android-2.4.1.apk) · [Android 说明](android/README.md)
 
 Windows 配套版：[OtobananaApp-2.4.0.exe](releases/windows/OtobananaApp-2.4.0.exe)。手机二维码配对必须使用此版本生成二维码。
 

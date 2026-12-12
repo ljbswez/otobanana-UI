@@ -28,6 +28,7 @@
             android:foregroundServiceType="dataSync" />
         <activity
             android:name=".MainActivity"
+            android:theme="@style/OtobananaTheme"
             android:launchMode="singleTask"
             android:screenOrientation="portrait"
             android:exported="true"
